@@ -19,6 +19,8 @@ Download `EssayBuilder-Setup.exe` from [Releases](../../releases), run it, and y
 
 If Windows says "Windows protected your PC", press **More info**, then **Run anyway**. It shows this because the app is new and not signed yet. After that, Essay Builder updates itself.
 
+Code signing: see the [code signing policy](CODE_SIGNING_POLICY.md). Free code signing on Windows will be provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+
 ### Mac / Linux
 
 Open Terminal, paste this line and press Enter:
