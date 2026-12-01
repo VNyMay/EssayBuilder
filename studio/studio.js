@@ -2750,6 +2750,7 @@ function timeAgo(seconds) {
 }
 
 function showStart(state) {
+  S.startState = state;
   reveal($('#start'));
   if (typeof storageLine === 'function') storageLine();
   document.documentElement.classList.add('home');

@@ -911,6 +911,13 @@ def test_home_rename_delete_undo_and_search(app):
     check(tokens and not moved.exists(), f"delete should remove the file and offer undo: {tokens}")
     back = app.js("api('/api/untrash', { tokens: " + json.dumps(tokens) + " }).then((s) => s.restored)")
     check(back and moved.is_file(), f"undo should bring the essay back: {back}")
+    app.js("cmdOpen()")
+    app.wait("!!S.library", 5, "the essay library")
+    app.js("CMD.input.value = 'draft two'; CMD.input.dispatchEvent(new Event('input'))")
+    time.sleep(0.3)
+    labels = app.js("CMD.shown.map((item) => item.group + ':' + item.label)")
+    check(any(label.startswith("Essays:") for label in labels), f"Home search actions should find essays by file name: {labels}")
+    app.browser.key("Escape")
 
 
 def test_rename_right_after_leaving_keeps_the_picture(app):
