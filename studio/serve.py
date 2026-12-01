@@ -234,16 +234,20 @@ class State:
             return str(source)
         if target.exists():
             raise ValueError(f"There is already an essay called {clean}")
-        source.rename(target)
-        versions = versions_folder(source)
-        if versions.is_dir() and not versions_folder(target).exists():
-            shutil.move(str(versions), versions_folder(target))
-        old_thumb = THUMBS / thumb_name(source)
-        if old_thumb.is_file():
-            try:
-                old_thumb.replace(THUMBS / thumb_name(target))
-            except OSError:
-                pass
+        with self.lock:
+            source.rename(target)
+            versions = versions_folder(source)
+            if versions.is_dir() and not versions_folder(target).exists():
+                shutil.move(str(versions), versions_folder(target))
+            old_thumb = THUMBS / thumb_name(source)
+            if old_thumb.is_file():
+                try:
+                    old_thumb.replace(THUMBS / thumb_name(target))
+                except OSError:
+                    try:
+                        shutil.copyfile(old_thumb, THUMBS / thumb_name(target))
+                    except OSError:
+                        pass
         stored = [str(target) if item == str(source) else item for item in self.stored()]
         RECENT.write_text(json.dumps(stored), encoding="utf-8")
         hidden = self.hidden()

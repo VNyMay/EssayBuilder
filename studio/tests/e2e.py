@@ -847,6 +847,21 @@ def test_home_rename_delete_undo_and_search(app):
     check(back and moved.is_file(), f"undo should bring the essay back: {back}")
 
 
+def test_rename_right_after_leaving_keeps_the_picture(app):
+    app.fresh()
+    app.caret_to_paragraph("Newcomen")
+    app.browser.type(" more")
+    app.js("goHome()")
+    renamed = app.js("api('/api/rename_file', { path: " + json.dumps(str(app.essay)) + ", name: 'Renamed essay' }).then((s) => s.renamed || s.error)")
+    target = app.essay.with_name("Renamed essay.txt")
+    try:
+        check(str(renamed).endswith("Renamed essay.txt"), f"rename failed: {renamed}")
+        app.wait("api('/api/library').then((a) => a.items.some((i) => i.path.endsWith('Renamed essay.txt') && i.thumb))", 15, "the renamed essay to keep its picture")
+    finally:
+        if target.exists():
+            target.rename(app.essay)
+
+
 def test_history_counts_like_the_main_counter(app):
     app.fresh()
     app.caret_to_paragraph("Newcomen")
@@ -1754,6 +1769,7 @@ APP_TESTS = [
     test_merge_table_cells,
     test_find_starts_at_the_caret,
     test_home_rename_delete_undo_and_search,
+    test_rename_right_after_leaving_keeps_the_picture,
     test_history_counts_like_the_main_counter,
     test_welcome_choice_opens_its_group,
     test_outline_word_counts_are_exact,
