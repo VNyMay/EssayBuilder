@@ -34,7 +34,19 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "npm ci (engine) failed" }
           npm ci --no-audit --no-fund --loglevel=error --prefix studio/tests
           if ($LASTEXITCODE -ne 0) { throw "npm ci (checks) failed" }
+      - name: What this machine has
+        shell: pwsh
+        run: |
+          python -c "import sys; sys.path.insert(0, 'engine'); from lib import fonts, setup; print('Cambria:', fonts.find_system('Cambria')); print('Calibri:', fonts.find_system('Calibri')); print('Browser:', setup.browser())"
+          Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty CurrentHorizontalResolution
       - name: Block formats
         run: python studio/tests/test_rows.py
       - name: App tests
         run: python studio/tests/e2e.py
+      - name: Keep screenshots of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: failed-test-screenshots
+          path: studio/tests/out/
+          if-no-files-found: ignore

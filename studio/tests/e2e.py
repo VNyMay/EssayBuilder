@@ -1558,6 +1558,16 @@ def main():
                 failed.append(test.__name__)
                 detail = str(error) if isinstance(error, AssertionError) else traceback.format_exc(limit=3)
                 print(f"  FAIL  {test.__name__[5:]}  {detail}")
+                if app is not None and test in APP_TESTS:
+                    try:
+                        import base64
+
+                        out = ROOT / "studio" / "tests" / "out"
+                        out.mkdir(exist_ok=True)
+                        shot = app.browser.send("Page.captureScreenshot", {"format": "png"})["data"]
+                        (out / f"{test.__name__[5:]}.png").write_bytes(base64.b64decode(shot))
+                    except Exception:
+                        pass
     finally:
         if app:
             app.close()
