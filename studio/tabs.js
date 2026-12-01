@@ -553,10 +553,6 @@ function tabsRow(tab, index, active, kids, closed, box) {
   if (tab.icon) mark.textContent = tab.icon;
   else mark.innerHTML = icon('file', 16);
   const name = h('span', { class: 'tab-name', text: tab.name });
-  name.addEventListener('dblclick', (event) => {
-    event.stopPropagation();
-    tabsRename(index);
-  });
   row.append(twist, mark, name);
   if (!tab.print) row.append(h('span', { class: 'tab-off', html: icon('eyeOff', 13), title: 'Not printed' }));
   const more = h('button', { type: 'button', class: 'tab-more round', html: icon('more', 16), 'aria-label': 'Tab options', tabindex: '-1' });
@@ -570,6 +566,11 @@ function tabsRow(tab, index, active, kids, closed, box) {
   row.addEventListener('click', (event) => {
     if (event.detail > 1 || TABS.renaming) return;
     tabsOpen(index);
+  });
+  row.addEventListener('mousedown', (event) => {
+    if (event.detail !== 2 || event.button !== 0 || event.target.closest('button, input')) return;
+    event.preventDefault();
+    requestAnimationFrame(() => tabsRename(index));
   });
   row.addEventListener('dragstart', (event) => {
     TABS.drag = index;

@@ -856,7 +856,12 @@ def test_rename_right_after_leaving_keeps_the_picture(app):
     target = app.essay.with_name("Renamed essay.txt")
     try:
         check(str(renamed).endswith("Renamed essay.txt"), f"rename failed: {renamed}")
-        app.wait("api('/api/library').then((a) => a.items.some((i) => i.path.endsWith('Renamed essay.txt') && i.thumb))", 15, "the renamed essay to keep its picture")
+        try:
+            app.wait("api('/api/library').then((a) => a.items.some((i) => i.path.endsWith('Renamed essay.txt') && i.thumb))", 15, "the renamed essay to keep its picture")
+        except AssertionError:
+            items = app.js("api('/api/library').then((a) => JSON.stringify(a.items.map((i) => [i.path, i.thumb])))")
+            files = sorted(item.name for item in (app.data / "thumbs").glob("*.png")) if (app.data / "thumbs").is_dir() else []
+            raise AssertionError(f"the renamed essay lost its picture: library {items}; thumbs {files}; essay {app.essay}; renamed {renamed}")
     finally:
         if target.exists():
             target.rename(app.essay)

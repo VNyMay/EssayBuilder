@@ -819,6 +819,10 @@ def pick_file():
 def thumb_name(path):
     import hashlib
 
+    try:
+        path = Path(path).resolve()
+    except OSError:
+        pass
     return hashlib.sha1(str(path).lower().encode("utf-8")).hexdigest()[:16] + ".png"
 
 
