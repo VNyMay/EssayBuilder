@@ -294,7 +294,9 @@ function renderIssues() {
   const check = $('#checkBtn');
   if (!check) return;
   let count = check.querySelector('.check-alert');
-  if (!errors) {
+  const fresh = typeof CHECK !== 'undefined' && CHECK.data && CHECK.data.findings && CHECK.seenSource === S.source ? CHECK.data.findings.filter((item) => item.level === 'error').length : 0;
+  const shown = Math.max(errors, fresh);
+  if (!shown) {
     if (count) count.remove();
     return;
   }
@@ -302,8 +304,8 @@ function renderIssues() {
     count = h('span', { class: 'check-alert' });
     check.append(count);
   }
-  count.textContent = String(errors);
-  count.title = `${errors} ${errors === 1 ? 'problem' : 'problems'} to fix before you can export`;
+  count.textContent = String(shown);
+  count.title = errors ? `${shown} to fix. ${errors} ${errors === 1 ? 'stops' : 'stop'} you exporting` : `${shown} to fix`;
 }
 
 function loadImage(url) {

@@ -188,6 +188,51 @@ function flowDuplicate(pos) {
   FLOW.editor.view.dispatch(tr.setSelection(TT.NodeSelection.create(tr.doc, at)).scrollIntoView());
 }
 
+function flowUsedIds() {
+  const used = new Set();
+  const source = String(S.source || '');
+  for (const found of source.matchAll(/^\s*id\s*:\s*(\S+)/gim)) used.add(found[1]);
+  for (const found of source.matchAll(/\{#([\w:-]+)/g)) used.add(found[1]);
+  return used;
+}
+
+function flowFreshIds(src, used) {
+  const fresh = (old) => {
+    if (!used.has(old)) return old;
+    const base = old.replace(/-\d+$/, '');
+    let n = 2;
+    while (used.has(`${base}-${n}`)) n += 1;
+    used.add(`${base}-${n}`);
+    return `${base}-${n}`;
+  };
+  return String(src)
+    .replace(/^(\s*id\s*:\s*)(\S+)/gim, (whole, lead, old) => `${lead}${fresh(old)}`)
+    .replace(/\{#([\w:-]+)/g, (whole, old) => `{#${fresh(old)}`);
+}
+
+function flowPastedIds(slice) {
+  const used = flowUsedIds();
+  let changed = false;
+  const fix = (fragment) => {
+    const nodes = [];
+    fragment.forEach((node) => {
+      if (node.type.name === 'figureBlock') {
+        const src = String(node.attrs.src);
+        const next = flowFreshIds(src, used);
+        if (next !== src) {
+          changed = true;
+          nodes.push(node.type.create({ ...node.attrs, src: next, uid: flowNextUid() }, node.content, node.marks));
+          return;
+        }
+      }
+      nodes.push(node.content.size ? node.copy(fix(node.content)) : node);
+    });
+    return fragment.constructor.from(nodes);
+  };
+  const content = fix(slice.content);
+  return changed ? new slice.constructor(content, slice.openStart, slice.openEnd) : slice;
+}
+
 function flowDelete(pos) {
   const node = FLOW.editor.state.doc.nodeAt(pos);
   if (!node) return;

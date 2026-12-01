@@ -1146,7 +1146,10 @@ html.home .view-switch {
 
 .preview-hint {
   display: none;
-  margin-right: 6px;
+  position: absolute;
+  right: calc(100% + 10px);
+  top: 50%;
+  translate: 0 -50%;
   color: var(--muted);
   font-size: 12.5px;
   white-space: nowrap;

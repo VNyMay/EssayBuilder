@@ -28,6 +28,7 @@ UNITS = (
     "KB|MB|GB|TB|kB|bit|bits|bytes|px|USD|EUR|GBP"
 )
 UNIT_GAP = re.compile(r"(?<![\w.,])(\d+(?:[.,]\d+)*) (?=(?:" + UNITS + r")(?![\w²³]))")
+POWER = re.compile(r"(?<=[A-Za-z0-9)°])\^(-?\d+(?:\.\d+)?)(?![\w^]|\.\d)")
 HARD_BREAK = "\x02"
 
 
@@ -198,6 +199,7 @@ def render_inline(text, doc=None, where=""):
     text = re.sub(r"(?<!\w)_(?=[^\s_])(.+?)(?<=[^\s_])_(?!\w)", r"<em>\1</em>", text)
 
     text = UNIT_GAP.sub("\\1\u00a0", text)
+    text = POWER.sub(lambda match: "<sup>" + match.group(1).replace("-", "\u2212") + "</sup>", text)
 
     def reference(match):
         kind, ident = match.group(1), match.group(2).rstrip("-")

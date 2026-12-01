@@ -122,7 +122,17 @@ function shellDock() {
     thumb.style.width = `${on.offsetWidth}px`;
     thumb.style.transform = `translateX(${on.offsetLeft}px)`;
   };
-  dock.prepend(toggle, hint, back);
+  dock.prepend(hint, back, toggle);
+  document.addEventListener('keydown', (event) => {
+    if (FLOW.on || !FLOW.editor || !S.name || document.documentElement.classList.contains('home')) return;
+    if (event.key.length !== 1 || event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented) return;
+    const target = event.target;
+    if (target && target.closest && target.closest('input, textarea, select, [contenteditable="true"], .keys-back, #checkSheet, #panel, .cover-layer, .cvs')) return;
+    if (typeof CV !== 'undefined' && CV.mode) return;
+    event.preventDefault();
+    flowShow(true);
+    FLOW.editor.chain().focus(null, { scrollIntoView: true }).insertContent(event.key).run();
+  });
   new MutationObserver(() => requestAnimationFrame(paint)).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
   requestAnimationFrame(paint);
   setTimeout(paint, 600);

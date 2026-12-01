@@ -190,7 +190,11 @@ function flowHook() {
     if (FLOW.front) FLOW.front.replaceChildren();
     S.lastSent = undefined;
     tabsPick();
+    const repaired = flowFixNested(S.source);
+    const fixing = repaired !== S.source;
+    if (fixing) S.source = repaired;
     flowLoad();
+    if (fixing) setTimeout(() => schedule(300), 400);
     flowNotesLoad();
     FLOW.noteOn = null;
     flowShow(flowWanted());
@@ -305,8 +309,16 @@ function flowHook() {
   };
   const baseCloseSheet = closeSheet;
   closeSheet = function () {
+    const uid = SHEET.range && SHEET.range.uid;
+    const inside = Boolean(SHEET.root && SHEET.root.contains(document.activeElement));
     baseCloseSheet();
     if (FLOW.root) FLOW.root.querySelectorAll('.fb.sheeting').forEach((node) => node.classList.remove('sheeting'));
+    if (!FLOW.on || !FLOW.editor || !uid || !inside) return;
+    let at = null;
+    FLOW.editor.state.doc.forEach((node, offset) => {
+      if (at === null && node.attrs.uid === uid) at = offset;
+    });
+    if (at !== null) FLOW.editor.chain().setNodeSelection(at).focus(null, { scrollIntoView: false }).run();
   };
   const pageTour = TOUR_STEPS.slice();
   const baseTour = startTour;

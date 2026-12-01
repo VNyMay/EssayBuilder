@@ -816,6 +816,38 @@ def test_merge_table_cells(app):
     app.js("closeSheet(); closePanel()")
 
 
+def test_escape_from_a_table_lets_you_cut_it(app):
+    app.fresh()
+    app.caret_to_paragraph("Newcomen")
+    app.js("flowInsertTemplate(TEMPLATES.find((t) => t.id === 'table'))")
+    app.wait("!!SHEET.root && document.querySelectorAll('.sheet-table td[data-r]').length > 3", 15, "the table editor")
+    app.js("document.querySelector('.sheet-table td[data-r=\"1\"][data-c=\"0\"]').focus()")
+    tables = lambda: app.js("(() => { let n = 0; FLOW.editor.state.doc.forEach((node) => { if (node.type.name === 'figureBlock' && node.attrs.kind === 'table') n += 1; }); return n; })()")
+    before = tables()
+    app.browser.key("Escape")
+    app.wait("!SHEET.root", 5, "the table editor to close")
+    check(app.js("FLOW.editor.view.hasFocus() && FLOW.editor.state.selection.node && FLOW.editor.state.selection.node.type.name === 'figureBlock'"), "after Escape the table should be selected with the caret on the page")
+    base = {"key": "x", "code": "KeyX", "modifiers": 2, "windowsVirtualKeyCode": 88, "nativeVirtualKeyCode": 88, "commands": ["cut"]}
+    app.browser.send("Input.dispatchKeyEvent", dict(base, type="rawKeyDown"))
+    app.browser.send("Input.dispatchKeyEvent", dict(base, type="keyUp"))
+    check(tables() == before - 1, "Ctrl+X should cut the selected table")
+
+
+def test_preview_switch_stays_put_and_typing_is_kept(app):
+    app.fresh()
+    spot = "(() => { const r = document.querySelector('.view-opt[data-view=\"write\"]').getBoundingClientRect(); return Math.round(r.left); })()"
+    app.caret_to_paragraph("Early mechanised")
+    before = app.js(spot)
+    app.js("flowShow(false)")
+    time.sleep(0.6)
+    check(abs(app.js(spot) - before) <= 2, f"the Write button should not move in Preview: {before} -> {app.js(spot)}")
+    app.browser.press_text("Q")
+    app.wait("FLOW.on", 5, "typing in Preview to switch back to Write")
+    app.browser.press_text("Z")
+    app.settled()
+    check("QZ" in app.js("S.source"), "letters typed in Preview should land in the essay")
+
+
 def test_find_starts_at_the_caret(app):
     app.fresh()
     app.caret_to_paragraph("The consequence was")
@@ -1481,6 +1513,16 @@ def test_word_count_rules_for_sections_and_titles():
     check("<th class=\"r\">Trial 1</th>" in body and body.index("Trial 1") < body.index("</thead>"), "a second header row under merged cells must stay in the table head")
 
 
+def test_typed_powers_become_superscripts():
+    from lib.parse import compile_text
+
+    src = "title: T\n---\n\n# A\n\nUse 0.10 mol dm^-3 acid, 10^-3 s^-1 and 25 cm^3 at https://x.org/a^2 with $x^2$, a ^ b and x^y.\n"
+    _, _, body, _, report = compile_text(Path("t.txt"), src)
+    check("dm<sup>−3</sup>" in body and "10<sup>−3</sup>" in body and "cm<sup>3</sup>" in body, "typed powers should print as superscripts")
+    check("x^y" in body and "a ^ b" in body and "https://x.org/a^2" in body, "other carets must stay as typed")
+    check(not report.errors, f"no errors expected: {report.errors}")
+
+
 def test_unprinted_tabs_stay_out_of_the_pdf():
     import build
     from lib.parse import compile_text
@@ -1746,6 +1788,70 @@ def test_tabs_new_tab_opens_and_undo_is_safe(app):
     check(app.errors() == "[]", f"page errors: {app.errors()}")
 
 
+def test_superscripts_survive_reloading(app):
+    text = app.essay.read_text(encoding="utf-8")
+    try:
+        app.essay.write_text(text.replace("Early mechanised", "Area 5 cm[[2]{sup}]{sup}, H[2]{sub}O and [x]{sup color=red}. Early mechanised", 1), encoding="utf-8")
+        app.browser.go(app.url)
+        app.js(f"localStorage.setItem('studio.seen-version', '{VERSION}'); localStorage.setItem('studio.toured', '1'); localStorage.setItem('studio.themed', '1'); localStorage.setItem('studio.view', 'write')")
+        app.browser.go(app.url)
+        app.wait("typeof openPath === 'function' && typeof flowLoad === 'function'", 20, "the app scripts")
+        app.js(f"openPath({json.dumps(str(app.essay))})")
+        app.wait("typeof FLOW !== 'undefined' && !!FLOW.editor && FLOW.editor.state.doc.textContent.includes('Area 5')", 20, "the essay to open")
+        app.settled()
+        line = "(() => flowSerialize().source.split(String.fromCharCode(10)).find((l) => l.includes('Area 5')))()"
+        first = app.js(line)
+        check("cm[2]{sup}," in first and "H[2]{sub}O" in first, f"a doubled superscript should be repaired on open: {first}")
+        app.js("flowLoad()")
+        app.js("flowLoad()")
+        check(app.js(line) == first, f"reloading must not change superscripts: {first} -> {app.js(line)}")
+        check("cm[2]{sup}," in app.essay.read_text(encoding="utf-8"), "the repaired text should be saved")
+    finally:
+        app.reset_essay()
+
+
+def test_pasted_figures_get_their_own_label(app):
+    app.fresh()
+    pick = """(() => { let at = null; FLOW.editor.state.doc.forEach((n, p) => { if (at === null && n.type.name === 'figureBlock' && /^\\s*id\\s*:\\s*coalbrookdale\\s*$/m.test(n.attrs.src)) at = p; });
+      FLOW.editor.chain().setNodeSelection(at).focus(null, { scrollIntoView: false }).run(); return at; })()"""
+
+    def press(key, code, command):
+        base = {"key": key, "code": f"Key{key.upper()}", "modifiers": 2, "windowsVirtualKeyCode": code, "nativeVirtualKeyCode": code, "commands": [command]}
+        app.browser.send("Input.dispatchKeyEvent", dict(base, type="rawKeyDown"))
+        app.browser.send("Input.dispatchKeyEvent", dict(base, type="keyUp"))
+
+    count = lambda name: len(re.findall(rf"^\s*id\s*:\s*{name}\s*$", app.js("S.source"), re.M))
+    check(app.js(pick) is not None, "the sample figure should exist")
+    press("c", 67, "copy")
+    app.caret_to_paragraph("Early mechanised")
+    press("v", 86, "paste")
+    app.settled()
+    check(count("coalbrookdale") == 1 and count("coalbrookdale-2") == 1, "a pasted copy should get a new label")
+    check(app.js("(S.errors || []).length") == 0, f"no export errors after pasting: {app.js('JSON.stringify(S.errors)')}")
+    app.js(pick)
+    press("x", 88, "cut")
+    app.caret_to_paragraph("Early mechanised")
+    press("v", 86, "paste")
+    app.settled()
+    check(count("coalbrookdale") == 1, "cut and paste should keep the label so references still work")
+    check(app.errors() == "[]", f"page errors: {app.errors()}")
+
+
+def test_replace_all_reaches_captions_and_keeps_case(app):
+    app.fresh()
+    check(app.js("flowCaseLike('HCl', 'hydrochloric acid')") == "hydrochloric acid", "mixed case words should not change the replacement")
+    check(app.js("flowCaseLike('The', 'a')") == "A", "a capitalised word should stay capitalised")
+    check(app.js("flowCaseLike('DNA', 'genes')") == "genes", "capitals should not shout the replacement")
+    app.js("flowFindOpen(true); FLOW.find.input.value = 'Coalbrookdale'; FLOW.find.input.dispatchEvent(new Event('input')); FLOW.find.swap.value = 'Ironbridge'")
+    app.js("[...document.querySelectorAll('#ffind .pill')].find((b) => b.textContent === 'All').dispatchEvent(new MouseEvent('mousedown'))")
+    app.settled()
+    source = app.js("S.source")
+    lines = [line for line in source.splitlines() if "Coalbrookdale" in line]
+    check(not lines, f"Replace All should reach text and captions: {lines}")
+    check("images/coalbrookdale.jpg" in source and re.search(r"^\s*id\s*:\s*coalbrookdale\s*$", source, re.M), "file names and labels must not change")
+    check("Ironbridge by Night" in source, "the caption should be replaced")
+
+
 def test_science_graphs_have_error_bars():
     with tempfile.TemporaryDirectory() as folder:
         folder = Path(folder)
@@ -1779,6 +1885,9 @@ APP_TESTS = [
     test_tabs_keep_notes_out_and_pages_right,
     test_tabs_move_nest_and_jump,
     test_tabs_new_tab_opens_and_undo_is_safe,
+    test_superscripts_survive_reloading,
+    test_pasted_figures_get_their_own_label,
+    test_replace_all_reaches_captions_and_keeps_case,
     test_pages_line_up_with_pdf,
     test_typing_keeps_text_on_pages,
     test_reopens_where_you_left_off,
@@ -1825,6 +1934,8 @@ APP_TESTS = [
     test_cover_designer_never_follows_you_to_another_essay,
     test_title_blocks_are_placed_once,
     test_merge_table_cells,
+    test_escape_from_a_table_lets_you_cut_it,
+    test_preview_switch_stays_put_and_typing_is_kept,
     test_find_starts_at_the_caret,
     test_home_rename_delete_undo_and_search,
     test_rename_right_after_leaving_keeps_the_picture,
@@ -1838,7 +1949,7 @@ APP_TESTS = [
     test_essays_folder_can_move,
     test_gallery_groups,
 ]
-ENGINE_TESTS = [test_footnotes_not_counted, test_unprinted_tabs_stay_out_of_the_pdf, test_chart_with_wrong_column_still_builds, test_update_download_is_verified, test_arabic_reads_right_to_left, test_every_language_counts_words, test_word_count_rules_for_sections_and_titles, test_chicago_footnote_citations, test_studio_names_all_exist, test_python_names_all_exist, test_pdf_text_is_never_repeated, test_every_template_is_detected, test_science_graphs_have_error_bars]
+ENGINE_TESTS = [test_footnotes_not_counted, test_typed_powers_become_superscripts, test_unprinted_tabs_stay_out_of_the_pdf, test_chart_with_wrong_column_still_builds, test_update_download_is_verified, test_arabic_reads_right_to_left, test_every_language_counts_words, test_word_count_rules_for_sections_and_titles, test_chicago_footnote_citations, test_studio_names_all_exist, test_python_names_all_exist, test_pdf_text_is_never_repeated, test_every_template_is_detected, test_science_graphs_have_error_bars]
 
 
 def main():

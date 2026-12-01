@@ -108,6 +108,7 @@ async function checkRefresh() {
   if (data.error) data = { findings: [{ level: 'error', text: 'Check could not run', line: null }], tasks: [], criteria: [], ticks: [] };
   CHECK.data = data;
   checkDraw();
+  if (typeof renderIssues === 'function') renderIssues();
 }
 
 function checkJump(line, text = '') {

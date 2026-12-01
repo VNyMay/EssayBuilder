@@ -5,7 +5,15 @@ const FlowFmt = () => TT.Mark.create({
     return { attrs: { default: '' } };
   },
   parseHTML() {
-    return [{ tag: 'span.fmt', getAttrs: (el) => ({ attrs: el.dataset.attrs || '' }) }];
+    return [{
+      tag: 'span.fmt',
+      getAttrs: (el) => {
+        const all = attrList(el.dataset.attrs || '');
+        const kept = all.filter((item) => item.flag !== 'sup' && item.flag !== 'sub');
+        if (all.length && !kept.length) return false;
+        return { attrs: kept.length === all.length ? el.dataset.attrs || '' : attrString(kept) };
+      },
+    }];
   },
   renderHTML({ mark }) {
     return ['span', { class: 'fmt', 'data-attrs': mark.attrs.attrs, style: fmtStyle(attrList(mark.attrs.attrs)) }, 0];
@@ -114,6 +122,7 @@ function flowKindIcon(kind) {
 }
 
 function flowCropFor(src) {
+  if (tabsPageless()) return { rects: [], pages: [] };
   return FLOW.crops.get(src) || null;
 }
 
@@ -153,7 +162,7 @@ function flowDrawView(view, node) {
     view.lastCrop = null;
     view.cropOwner = owner;
   }
-  if ((!crop || !crop.rects.length) && view.lastCrop && view.lastCrop.rects.length) crop = { ...view.lastCrop, stale: true };
+  if ((!crop || !crop.rects.length) && view.lastCrop && view.lastCrop.rects.length && !tabsPageless()) crop = { ...view.lastCrop, stale: true };
   else if (crop && crop.rects.length) view.lastCrop = crop;
   if (crop && !crop.rects.length) {
     view.classList.add('fb-info');

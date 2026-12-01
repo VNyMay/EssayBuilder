@@ -59,6 +59,7 @@ html:not(.home) #dock {
   right: 8px !important;
   transform: none !important;
   padding: 0 2px !important;
+  gap: 2px !important;
 }
 
 html:not(.home):has(#panel:not([hidden])) #dock,
@@ -179,4 +180,8 @@ html.flow-mode:not(.home) #outline {
 
 #flow.cite-notes .flow-doc .fchip.cite:not(.narr) {
   margin-left: -0.28em;
+}
+
+.flow-doc .pow-hat {
+  font-size: 0;
 }

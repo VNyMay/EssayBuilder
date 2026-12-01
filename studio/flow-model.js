@@ -59,6 +59,18 @@ function flowHeaderCut(all) {
   return -1;
 }
 
+function flowFixNested(source) {
+  let text = source;
+  let before = null;
+  while (before !== text) {
+    before = text;
+    text = text
+      .replace(/\[\[([^[\]\\\n]*)\]\{(sup|sub)\}\]\{\2\}/g, '[$1]{$2}')
+      .replace(/\[\[\\\[([^[\]\\\n]*)\]\{(sup|sub)\}\]\{\2\}\\\]\{\2\}/g, '[$1]{$2}');
+  }
+  return text;
+}
+
 function flowSplit(source) {
   const all = flowLines(source);
   const cut = flowHeaderCut(all);
