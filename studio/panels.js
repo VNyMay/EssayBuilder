@@ -951,7 +951,7 @@ function mathPanel(model, body, range) {
         rowSet(model, 'numbered', '');
         commitPanel(150);
       })),
-      textLine('Label', model, 'id', { placeholder: 'einstein' }),
+      textLine('Label', model, 'id', { placeholder: 'for example rate-law' }),
     ),
   );
   moreSection(body, model, 'math', ['n', 'numbered', 'id']);

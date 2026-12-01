@@ -607,3 +607,14 @@
   color: #5d5d58;
   font-style: italic;
 }
+
+.hv-quote {
+  margin-left: 18px;
+  padding-left: 12px;
+  border-left: 2px solid var(--line-strong);
+  font-style: italic;
+}
+
+.hv-item {
+  padding-left: 14px;
+}

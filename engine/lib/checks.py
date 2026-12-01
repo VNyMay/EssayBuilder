@@ -10,7 +10,7 @@ STARTER_DIR = Path(__file__).resolve().parents[2] / "studio" / "starters"
 LONG_PARAGRAPH = 300
 REPEAT = re.compile(r"(?<![\w'’-])([A-Za-z]+)\s+\1(?![\w'’-])", re.I)
 FINE_REPEATS = {"had", "that", "bye", "ha", "no", "very", "far", "so", "many", "knock", "tut", "boo"}
-WORD = re.compile(r"[^\W_][\w\u0300-\u036f\u0610-\u061a\u064b-\u065f\u0670\u06d6-\u06ed’'.\-]*")
+WORD = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?(?![\d,])|[^\W_][\w\u0300-\u036f\u0610-\u061a\u064b-\u065f\u0670\u06d6-\u06ed’'.\-]*")
 WHERE = re.compile(r"^(.*?):(\d+):\s*([\s\S]*)$")
 HINT_MARK = re.compile(r"\byour\b|\bhere\b|\.\.\.|\babc123\b|^title of\b|^name of\b|\bname of the\b", re.I)
 PLACEHOLDER_HEADING = re.compile(r"\b(name of|your|first|second|third)\b", re.I)
@@ -779,8 +779,16 @@ def starter_parts(text):
         if match:
             header[match.group(1).lower()] = match.group(2).strip()
     units, headings, texts, block = set(), set(), [], None
+    last = []
     for line in body.splitlines():
         stripped = line.strip()
+        if re.fullmatch(r"\|?[\s:|-]*-[\s:|-]*\|?", stripped) and stripped.startswith("|"):
+            units.difference_update(last)
+            last = []
+            continue
+        if re.match(r"^Table\s*:", stripped):
+            last = []
+            continue
         directive = DIRECTIVE.match(stripped)
         if directive:
             block = directive.group(1).lower()
@@ -800,9 +808,12 @@ def starter_parts(text):
             continue
         if block == "text":
             texts.extend(normal(piece) for piece in re.split(r"\\\\", stripped) if normal(piece))
+        last = []
         for piece in sentences(stripped.strip("|")):
             unit = normal(piece)
             if len(unit.split()) >= 4 or (block == "text" and HINT_MARK.search(piece)):
+                if unit not in units:
+                    last.append(unit)
                 units.add(unit)
     return {"header": header, "units": units, "headings": headings, "texts": texts, "body": body}
 

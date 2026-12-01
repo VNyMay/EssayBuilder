@@ -29,11 +29,14 @@ const FlowLink = () => TT.Mark.create({
 function flowChipLabel(kind, src, label) {
   if (kind === 'ref') {
     const match = src.match(/^@([a-z]+):(.+)$/);
-    return (match && S.labels && S.labels[`${match[1]}:${match[2]}`]) || label;
+    const known = match && S.labels && S.labels[`${match[1]}:${match[2]}`];
+    if (known) return known;
+    const raw = String(label || '');
+    if (match && !/\d/.test(raw)) return `${FLOW_REF_NAMES[match[1]] || 'Reference'} …`;
+    return raw;
   }
   if (kind === 'cite') {
-    const key = src.startsWith('[') ? src.replace(/^\[|\]$/g, '') : src;
-    return (S.cites && S.cites[key]) || label;
+    return (S.cites && S.cites[src]) || label;
   }
   return label;
 }
@@ -171,13 +174,15 @@ function flowDrawView(view, node) {
     const page = S.pages[rect.page] || crop.pages[rect.page];
     if (!page) return;
     const piece = h('div', { class: 'fb-crop' });
-    const inner = (page.w - 2 * margin) * scale;
+    const k = typeof flowPageK === 'function' ? flowPageK(rect.page) : 1;
+    const inner = (page.w - 2 * margin) * scale * k;
     piece.style.width = `${inner}px`;
-    piece.style.height = `${Math.max(8, (rect.y1 - rect.y0 + 4) * scale)}px`;
+    piece.style.height = `${Math.max(8, (rect.y1 - rect.y0 + 4) * scale * k)}px`;
     piece.style.backgroundImage = `url("${page.url}")`;
-    piece.style.backgroundSize = `${page.w * scale}px ${page.h * scale}px`;
-    piece.style.backgroundPosition = `${-margin * scale}px ${-(rect.y0 - 2) * scale}px`;
-    piece.style.margin = `${-2 * scale}px 0`;
+    piece.style.backgroundSize = `${page.w * scale * k}px ${page.h * scale * k}px`;
+    piece.style.backgroundPosition = `${-margin * scale * k}px ${-(rect.y0 - 2) * scale * k}px`;
+    piece.style.margin = `${-2 * scale * k}px 0`;
+    if (k < 1) piece.style.alignSelf = 'flex-start';
     view.append(piece);
   });
   if (crop.stale) view.classList.add('fb-stale');
@@ -224,6 +229,7 @@ const FlowFigure = () => TT.Node.create({
       }
       const paint = () => {
         label.replaceChildren(h('span', { html: icon(flowKindIcon(current.attrs.kind), 14) }), h('span', { text: flowKindLabel(current.attrs.kind) }));
+        bar.querySelector('.fb-grip').title = `${flowKindLabel(current.attrs.kind)}: drag to move`;
         dom.dataset.kind = current.attrs.kind;
         flowDrawView(view, current);
       };
@@ -333,6 +339,7 @@ function flowResizeStart(event, dom, getPos, side) {
   const view = dom.querySelector('.fb-view');
   const full = view.getBoundingClientRect().width;
   const start = flowWidthOf(node.attrs.src);
+  const reach = /^\s*(?:align|wrap|float)\s*:\s*(?:left|right)\b/im.test(node.attrs.src) ? 1 : 2;
   const x0 = event.clientX;
   const frame = h('div', { class: 'fb-frame' }, h('span', { class: 'fb-badge' }));
   dom.append(frame);
@@ -344,7 +351,7 @@ function flowResizeStart(event, dom, getPos, side) {
   };
   paint();
   const move = (moveEvent) => {
-    const delta = ((moveEvent.clientX - x0) * (side === 'right' ? 2 : -2)) / full * 100;
+    const delta = ((moveEvent.clientX - x0) * (side === 'right' ? reach : -reach)) / full * 100;
     pct = Math.max(15, Math.min(100, Math.round((start + delta) / 5) * 5));
     paint();
   };
@@ -454,7 +461,18 @@ const FlowKeys = () => TT.Extension.create({
         }
         return flowCalloutExit();
       },
-      Backspace: () => flowCalloutUnwrap(),
+      Backspace: () => flowCalloutUnwrap() || flowFigureEdge(-1),
+      Delete: () => flowFigureEdge(1),
+      Tab: () => {
+        const { $from } = this.editor.state.selection;
+        for (let d = $from.depth; d > 0; d -= 1) if ($from.node(d).type.name === 'listItem') return false;
+        return true;
+      },
+      'Shift-Tab': () => {
+        const { $from } = this.editor.state.selection;
+        for (let d = $from.depth; d > 0; d -= 1) if ($from.node(d).type.name === 'listItem') return false;
+        return true;
+      },
       'Alt-ArrowUp': () => flowMoveCurrent(-1),
       'Alt-ArrowDown': () => flowMoveCurrent(1),
       'Mod-f': () => {
@@ -516,6 +534,30 @@ function flowCalloutExit() {
   tr = tr.insert(after, state.schema.nodes.paragraph.create());
   tr = tr.setSelection(TT.TextSelection.create(tr.doc, after + 1));
   FLOW.editor.view.dispatch(tr.scrollIntoView());
+  return true;
+}
+
+function flowFigureEdge(dir) {
+  const { state } = FLOW.editor;
+  const { $from, empty } = state.selection;
+  if (!empty || $from.depth < 1 || !$from.parent.isTextblock) return false;
+  for (let d = $from.depth; d > 1; d -= 1) {
+    const last = $from.node(d - 1).childCount - 1;
+    if ($from.index(d - 1) !== (dir < 0 ? 0 : last)) return false;
+  }
+  if (dir < 0 ? $from.parentOffset !== 0 : $from.parentOffset !== $from.parent.content.size) return false;
+  const top = $from.before(1);
+  const node = $from.node(1);
+  const near = dir < 0 ? state.doc.resolve(top).nodeBefore : state.doc.resolve(top + node.nodeSize).nodeAfter;
+  if (!near || near.type.name !== 'figureBlock') return false;
+  const blank = node.type.name === 'paragraph' && !node.content.size;
+  let tr = state.tr;
+  let at = dir < 0 ? top - near.nodeSize : top + node.nodeSize;
+  if (blank) {
+    tr = tr.delete(top, top + node.nodeSize);
+    if (dir > 0) at = top;
+  }
+  FLOW.editor.view.dispatch(tr.setSelection(TT.NodeSelection.create(tr.doc, at)).scrollIntoView());
   return true;
 }
 

@@ -73,6 +73,42 @@ ESSAYS = STORAGE.initial()
 UPDATER = update.Updater(DATA / "updates", (ROOT / "installed.flag").is_file())
 
 
+def same_text(text):
+    return text.replace("\r\n", "\n").replace("\r", "\n").lstrip("\ufeff").rstrip()
+
+
+def same_file(a, b):
+    try:
+        return os.path.normcase(str(Path(a).resolve())) == os.path.normcase(str(Path(b).resolve()))
+    except OSError:
+        return str(a) == str(b)
+
+
+def write_log(path, text):
+    log = os.environ.get("ESSAY_BUILDER_WRITELOG")
+    if not log:
+        return
+    import traceback
+
+    where = " < ".join(frame.name for frame in traceback.extract_stack()[-6:-1])
+    with open(log, "a", encoding="utf-8") as out:
+        out.write(f"{time.time():.3f} {Path(path).name} | {text[:40]!r} | {where}\n")
+
+
+def write_essay(path, text):
+    write_log(path, text)
+    temp = path.with_name(f".{path.name}.saving")
+    temp.write_text(text, encoding="utf-8")
+    for attempt in range(20):
+        try:
+            os.replace(temp, path)
+            return
+        except PermissionError:
+            time.sleep(0.05)
+    path.write_text(text, encoding="utf-8")
+    temp.unlink(missing_ok=True)
+
+
 class State:
     def __init__(self):
         self.path = None
@@ -80,6 +116,9 @@ class State:
         self.version = 0
         self.lock = threading.Lock()
         self.history_lock = threading.Lock()
+        self.save_lock = threading.RLock()
+        self.mine = []
+        self.stamp = 0
         self.last_ping = time.time()
         self.seen = False
         self.pool = ThreadPoolExecutor(6)
@@ -98,8 +137,8 @@ class State:
     def recent(self):
         return self.everything()[:8]
 
-    def everything(self):
-        hidden = self.hidden()
+    def everything(self, keep_hidden=False):
+        hidden = set() if keep_hidden else self.hidden()
         found = [item for item in self.stored() if Path(item).is_file() and item not in hidden]
         if ESSAYS.is_dir():
             skip = {BACKUPS.resolve(), DATA.resolve()}
@@ -109,13 +148,13 @@ class State:
 
     def library(self):
         out = []
-        for item in self.everything()[:500]:
+        for item in self.everything(True)[:500]:
             path = Path(item)
             try:
                 modified = path.stat().st_mtime
             except OSError:
                 continue
-            out.append({"path": item, "name": essay_title(item) or path.stem, "folder": path.parent.name, "modified": modified, "thumb": thumb_url(item), "title": essay_title(item)})
+            out.append({"path": item, "name": essay_title(item) or path.stem, "file": path.stem, "folder": path.parent.name, "modified": modified, "thumb": thumb_url(item), "title": essay_title(item)})
         return out
 
     def hidden(self):
@@ -132,18 +171,88 @@ class State:
 
     def trash(self, path):
         target = Path(path)
-        if str(target) not in self.everything() or target.suffix.lower() != ".txt" or not target.is_file():
+        if str(target) not in self.everything(True) or target.suffix.lower() != ".txt" or not target.is_file():
             raise ValueError("Only your own essays can be deleted")
         if self.path is not None and Path(self.path) == target:
             raise ValueError("Close this essay before deleting it")
-        recycle(target)
+        token = f"{int(time.time() * 1000)}-{len(self.held())}"
+        hold = DATA / "deleted" / token
+        hold.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(target), hold / target.name)
         versions = versions_folder(target)
         if versions.is_dir():
-            try:
-                recycle(versions)
-            except OSError:
-                shutil.rmtree(versions, ignore_errors=True)
+            shutil.move(str(versions), hold / "versions")
+        (hold / "origin.json").write_text(json.dumps({"path": str(target)}), encoding="utf-8")
         self.forget(target)
+        return token
+
+    def held(self):
+        folder = DATA / "deleted"
+        return sorted(folder.iterdir()) if folder.is_dir() else []
+
+    def untrash(self, token):
+        hold = DATA / "deleted" / re.sub(r"[^\w-]", "", str(token))
+        origin = json.loads((hold / "origin.json").read_text(encoding="utf-8"))
+        target = Path(origin["path"])
+        source = hold / target.name
+        if target.exists():
+            target = unique_path(target)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(source), target)
+        if (hold / "versions").is_dir() and not versions_folder(target).exists():
+            shutil.move(str(hold / "versions"), versions_folder(target))
+        shutil.rmtree(hold, ignore_errors=True)
+        self.remember(target)
+        return str(target)
+
+    def purge_held(self, age=2 * 24 * 3600):
+        for hold in self.held():
+            try:
+                stamp = int(hold.name.split("-")[0]) / 1000
+            except ValueError:
+                stamp = 0
+            if time.time() - stamp < age:
+                continue
+            for item in hold.iterdir():
+                if item.name == "origin.json":
+                    continue
+                try:
+                    recycle(item)
+                except OSError:
+                    pass
+            shutil.rmtree(hold, ignore_errors=True)
+
+    def rename_file(self, path, name):
+        source = Path(path)
+        if str(source) not in self.everything(True) or source.suffix.lower() != ".txt" or not source.is_file():
+            raise ValueError("Only your own essays can be renamed")
+        clean = re.sub(r'[\\/:*?"<>|]+', "", str(name or "")).strip().rstrip(".")[:80]
+        if not clean:
+            raise ValueError("Type a name first")
+        target = source.with_name(f"{clean}.txt")
+        if target == source:
+            return str(source)
+        if target.exists():
+            raise ValueError(f"There is already an essay called {clean}")
+        source.rename(target)
+        versions = versions_folder(source)
+        if versions.is_dir() and not versions_folder(target).exists():
+            shutil.move(str(versions), versions_folder(target))
+        old_thumb = THUMBS / thumb_name(source)
+        if old_thumb.is_file():
+            try:
+                old_thumb.replace(THUMBS / thumb_name(target))
+            except OSError:
+                pass
+        stored = [str(target) if item == str(source) else item for item in self.stored()]
+        RECENT.write_text(json.dumps(stored), encoding="utf-8")
+        hidden = self.hidden()
+        if str(source) in hidden:
+            HIDDEN.write_text(json.dumps(sorted((hidden - {str(source)}) | {str(target)})), encoding="utf-8")
+        with self.save_lock:
+            if self.path is not None and Path(self.path) == source:
+                self.path = target
+        return str(target)
 
     def backup_folder(self):
         folder = versions_folder(self.path)
@@ -171,8 +280,9 @@ class State:
     def restore_version(self, name, current):
         with self.history_lock:
             text = history.restore(self.backup_folder(), name, current, getattr(self, "keep", history.FOREVER))
-        self.path.write_text(text, encoding="utf-8")
-        self.known = text
+        with self.save_lock:
+            write_essay(self.path, text)
+            self.wrote(text)
         return text
 
     def copy_version(self, name):
@@ -188,6 +298,21 @@ class State:
         target.write_text(text, encoding="utf-8")
         fresh_versions(target)
         self.open(target)
+
+    def copy_file(self, path):
+        source = Path(path)
+        if str(source) not in self.everything(True) or source.suffix.lower() != ".txt" or not source.is_file():
+            raise ValueError("Only your own essays can be copied")
+        number = 1
+        stem = re.sub(r" copy( \d+)?$", "", source.stem)
+        target = source.with_name(f"{stem} copy.txt")
+        while target.exists():
+            number += 1
+            target = source.with_name(f"{stem} copy {number}.txt")
+        shutil.copyfile(source, target)
+        fresh_versions(target)
+        self.remember(target)
+        return str(target)
 
     def copy(self):
         if self.path is None:
@@ -208,17 +333,36 @@ class State:
         except (OSError, AttributeError):
             return None
 
-    def save(self, source, leaving=False):
+    def wrote(self, text):
+        self.known = text
+        self.mine = (self.mine + [same_text(text)])[-30:]
+
+    def changed_elsewhere(self, disk):
+        known = getattr(self, "known", None)
+        if disk is None or known is None:
+            return False
+        clean = same_text(disk)
+        return clean != same_text(known) and clean not in self.mine
+
+    def save(self, source, leaving=False, stamp=0, owner=None):
         if self.path is None:
             return None
-        disk = self.disk()
-        known = getattr(self, "known", None)
-        if disk is not None and known is not None and disk != known and disk != source:
-            if leaving:
-                self.keep_copy(source, "this computer")
-            return disk
-        self.path.write_text(source, encoding="utf-8")
-        self.known = source
+        with self.save_lock:
+            if owner and not same_file(owner, self.path):
+                return None
+            stamp = float(stamp or 0)
+            if stamp and self.stamp - 60000 < stamp < self.stamp:
+                return None
+            disk = self.disk()
+            if self.changed_elsewhere(disk) and same_text(disk) != same_text(source):
+                if leaving:
+                    self.keep_copy(source, "this computer")
+                return disk
+            if stamp:
+                self.stamp = stamp
+            if disk is None or same_text(disk) != same_text(source):
+                write_essay(self.path, source)
+            self.wrote(source)
         self.backup(source)
         return None
 
@@ -233,17 +377,19 @@ class State:
         return target
 
     def resolve(self, mode, source):
-        disk = self.disk()
-        if disk is None:
-            self.save(source)
-            return {"ok": True}
-        if mode == "theirs":
-            self.backup(source, force=True)
-            self.known = disk
-            return {"ok": True, "source": disk}
-        copy = self.keep_copy(disk, "other version")
-        self.path.write_text(source, encoding="utf-8")
-        self.known = source
+        with self.save_lock:
+            disk = self.disk()
+            if disk is None:
+                self.wrote(source)
+                write_essay(self.path, source)
+                return {"ok": True}
+            if mode == "theirs":
+                self.backup(source, force=True)
+                self.wrote(disk)
+                return {"ok": True, "source": disk}
+            copy = self.keep_copy(disk, "other version")
+            write_essay(self.path, source)
+            self.wrote(source)
         self.backup(source)
         return {"ok": True, "copy": copy.stem}
 
@@ -327,9 +473,12 @@ class State:
             path = self.extract(path)
         elif path.suffix.lower() == ".docx":
             path = self.from_word(path)
-        self.path = path
+        with self.save_lock:
+            self.path = path
+            self.mine = []
+            self.stamp = 0
+            self.known = self.disk()
         self.remember(path)
-        self.known = self.disk()
         try:
             self.backup(path.read_text(encoding="utf-8-sig"), force=True)
         except OSError:
@@ -365,7 +514,7 @@ class State:
             text = own.read_text(encoding="utf-8")
         else:
             text = (STARTER_DIR / f"{template}.txt").read_text(encoding="utf-8") if template else STARTER
-        path = ESSAYS / (f"{stem}.txt" if template else f"{stem} 1.txt")
+        path = ESSAYS / f"{stem}.txt"
         number = 2
         while path.exists():
             path = ESSAYS / f"{stem} {number}.txt"
@@ -436,11 +585,13 @@ class State:
             self.kept = (self.kept + [names])[-3:]
             return {"pages": pages, "dpi": dpi, "version": self.version}
 
-    def render(self, source, have="", dpi=PNG_DPI):
+    def render(self, source, have="", dpi=PNG_DPI, stamp=0, owner=None):
         import pymupdf
 
         with self.lock:
-            conflict = self.save(source)
+            if owner and self.path is not None and not same_file(owner, self.path):
+                return {"stale": True}
+            conflict = self.save(source, stamp=stamp, owner=owner)
             self.version += 1
             version = self.version
             output = self.work / f"r{version}.pdf"
@@ -543,6 +694,21 @@ class State:
 STATE = State()
 
 
+def engine_words(text):
+    from lib.parse import compile_text
+
+    path = STATE.path or (ESSAYS / "Essay.txt")
+    compiler, head, body, title, report = compile_text(Path(path), text, True)
+    return build.word_count(body)
+
+
+history.COUNTER = engine_words
+try:
+    STATE.purge_held()
+except OSError:
+    pass
+
+
 REGIONS = [
     "africa", "europe", "asia", "middle east", "north america", "south america", "oceania", "north africa",
     "east africa", "west africa", "southeast asia", "south asia", "scandinavia",
@@ -580,6 +746,15 @@ def font_lists():
             google = []
         FONT_LISTS.update(system=system, google=google)
     return FONT_LISTS
+
+
+def unique_path(target):
+    number = 2
+    candidate = target
+    while candidate.exists():
+        candidate = target.with_name(f"{target.stem} ({number}){target.suffix}")
+        number += 1
+    return candidate
 
 
 def versions_folder(path):
@@ -745,7 +920,7 @@ def essay_title(path):
     return display_title(text)
 
 
-GENERIC_TITLES = {"tok essay", "essay", "report", "lab report", "extended essay"}
+from lib.parse import GENERIC_TITLES, PLACEHOLDER_TITLE  # noqa: E402
 
 
 def display_title(text, title=None):
@@ -758,7 +933,7 @@ def display_title(text, title=None):
         block = re.search(r"^:::text\s*\n(?:[\w-]+\s*:.*\n)*---\s*\n(.+?)\s*\n:::", lead, re.M)
         if block:
             line = block.group(1).replace("*", "").strip()
-            if line and not re.search(r"\b(copy your|your|here)\b", line, re.I):
+            if line and not PLACEHOLDER_TITLE.search(line):
                 return line[:120]
     return title[:120]
 
@@ -920,24 +1095,29 @@ class Handler(BaseHTTPRequestHandler):
                 if re.match(r"^https?://[^\s]+$", url):
                     webbrowser.open(url)
                 return self.send_json({"ok": True})
+            if route in {"/api/render", "/api/save"} and body.get("path") and STATE.path is not None and not same_file(body["path"], STATE.path):
+                return self.send_json({"ok": True, "stale": True})
             if route == "/api/render":
-                return self.send_json(STATE.render(body["source"], body.get("have", ""), body.get("dpi") or PNG_DPI))
+                return self.send_json(STATE.render(body["source"], body.get("have", ""), body.get("dpi") or PNG_DPI, body.get("stamp") or 0, body.get("path")))
             if route == "/api/sharpen":
                 return self.send_json(STATE.sharpen(body.get("dpi") or PNG_DPI))
             if route == "/api/open":
                 STATE.open(body["path"])
                 return self.send_json(STATE.snapshot())
+            if route == "/api/copy_file":
+                made = STATE.copy_file(str(body.get("path", "")))
+                return self.send_json({**STATE.snapshot(), "made": made})
             if route == "/api/copy":
                 STATE.copy()
                 return self.send_json(STATE.snapshot())
             if route == "/api/save":
                 if "keep" in body:
                     STATE.keep = max(0, min(history.FOREVER, int(body["keep"])))
-                theirs = STATE.save(body["source"], bool(body.get("leaving")))
+                theirs = STATE.save(body["source"], bool(body.get("leaving")), body.get("stamp") or 0, body.get("path"))
                 return self.send_json({"ok": theirs is None, "conflict": theirs is not None})
             if route == "/api/disk":
                 disk = STATE.disk()
-                return self.send_json({"changed": disk is not None and disk != getattr(STATE, "known", disk)})
+                return self.send_json({"changed": STATE.changed_elsewhere(disk)})
             if route == "/api/resolve":
                 return self.send_json(STATE.resolve(str(body.get("mode", "both")), body.get("source", "")))
             if route == "/api/versions":
@@ -998,14 +1178,23 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(font_lists())
             if route in {"/api/forget", "/api/trash"}:
                 failed = []
+                tokens = []
                 for path in body.get("paths") or [body["path"]]:
                     try:
-                        (STATE.forget if route == "/api/forget" else STATE.trash)(path)
+                        token = (STATE.forget if route == "/api/forget" else STATE.trash)(path)
+                        if token:
+                            tokens.append(token)
                     except Exception as error:
                         failed.append(str(error))
                 if failed and not body.get("paths"):
                     raise ValueError(failed[0])
-                return self.send_json({**STATE.snapshot(), "failed": len(failed)})
+                return self.send_json({**STATE.snapshot(), "failed": len(failed), "undo": tokens})
+            if route == "/api/untrash":
+                restored = [STATE.untrash(token) for token in body.get("tokens") or []]
+                return self.send_json({**STATE.snapshot(), "restored": restored})
+            if route == "/api/rename_file":
+                renamed = STATE.rename_file(str(body.get("path", "")), str(body.get("name", "")))
+                return self.send_json({**STATE.snapshot(), "renamed": renamed})
             if route == "/api/import":
                 STATE.import_file(body["name"], body["data"])
                 return self.send_json(STATE.snapshot())

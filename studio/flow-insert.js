@@ -1,6 +1,8 @@
 const FLOW_ACTIONS = [
   { id: 'cite', label: 'Citation', icon: 'bibliography', group: 'Text', hint: '@', words: 'cite source reference quote', action: () => flowCitePop(flowCaretAnchor()) },
   { id: 'footnote', label: 'Footnote', icon: 'footnote', group: 'Text', words: 'note endnote', action: () => flowNewChip('note') },
+  { id: 'inline-math', label: 'Maths in a sentence', icon: 'equation', group: 'Text', hint: 'Ctrl+M', words: 'math maths equation formula inline', action: () => flowNewChip('math') },
+  { id: 'ref', label: 'Figure or table reference', icon: 'hash', group: 'Text', hint: '@', words: 'reference refer figure table see', action: () => flowRefPop(flowCaretAnchor()) },
 ];
 
 function flowRunAction(item) {
@@ -35,7 +37,7 @@ function flowSlashCheck() {
   const sel = state.selection;
   if (!sel.empty || !sel.$from.parent.isTextblock || sel.$from.parent.type.name === 'heading') return flowSlashClose();
   const before = sel.$from.parent.textBetween(0, sel.$from.parentOffset, '￼');
-  const at = before.match(/(?:^|[\s(])@([\w:.-]*)$/);
+  const at = before.match(/(?:^|[\s()\ufffc])@([\w:.-]*)$/);
   if (at) return flowAtCheck(at[1], sel.from - at[1].length - 1, sel.from);
   const match = before.match(/(?:^|\s)\/([\w-]*)$/);
   if (!match) return flowSlashClose();
@@ -67,26 +69,77 @@ function flowSlashCheck() {
 function flowAtItems() {
   const out = [];
   const kinds = { fig: 'Figure', tbl: 'Table', eq: 'Equation', sec: 'Section', code: 'Listing', def: 'Definition', thm: 'Theorem' };
-  Object.keys(S.labels || {}).forEach((key) => {
-    const kind = key.split(':')[0];
-    out.push({ label: S.labels[key], group: kinds[kind] || 'Reference', icon: kind === 'tbl' ? 'table' : kind === 'sec' ? 'heading' : kind === 'eq' ? 'equation' : 'image', chip: 'ref', src: `@${key}`, words: `${key} ${S.labels[key]}` });
-  });
   Object.keys(S.sources || {}).forEach((key) => {
     const info = S.sources[key];
     const title = String((info && (info.label || info.title)) || info || key);
-    out.push({ label: title, group: 'Source', icon: 'bibliography', chip: 'cite', src: `[@${key}]`, words: `${key} ${title}`, hint: 'Cite' });
+    out.push({ label: title, group: 'Source', icon: 'bibliography', chip: 'cite', src: `[@${key}]`, words: title, keys: key, hint: 'Cite' });
+  });
+  Object.keys(S.labels || {}).forEach((key) => {
+    const kind = key.split(':')[0];
+    const about = String((S.refTitles || {})[key] || '').replace(/[*_`$\\]/g, '').replace(/\s+/g, ' ').trim();
+    const label = about ? `${S.labels[key]}: ${about.length > 48 ? `${about.slice(0, 46)}…` : about}` : S.labels[key];
+    out.push({ label, group: kinds[kind] || 'Reference', icon: kind === 'tbl' ? 'table' : kind === 'sec' ? 'heading' : kind === 'eq' ? 'equation' : 'image', chip: 'ref', src: `@${key}`, words: `${S.labels[key]} ${about}`, keys: key, hint: kinds[kind] || 'Reference' });
+  });
+  (S.unnamed || []).filter((item) => item.caption).forEach((item) => {
+    const about = item.caption.length > 48 ? `${item.caption.slice(0, 46)}…` : item.caption;
+    out.push({ label: `${item.label}: ${about}`, group: kinds[item.kind], icon: item.kind === 'tbl' ? 'table' : 'image', chip: 'ref', name: item, src: '', words: `${item.label} ${item.caption}`, keys: '', hint: kinds[item.kind] });
   });
   return out;
 }
 
+function flowBare(text) {
+  return String(text || '').replace(/[*_`$\\]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+function flowNameFloat(item) {
+  const want = flowBare(item.caption);
+  if (!want) return null;
+  let found = null;
+  FLOW.editor.state.doc.forEach((node, offset) => {
+    if (found || node.type.name !== 'figureBlock') return;
+    const rows = String(node.attrs.src || '').split('\n');
+    const at = rows.findIndex((row) => {
+      const match = row.match(/^\s*(?:caption\s*:|Table\s*:)\s*(.*)$/i);
+      return match && flowBare(match[1].replace(/\s*\{[^}]*\}\s*$/, '')) === want;
+    });
+    if (at >= 0) found = { node, offset, rows, at };
+  });
+  if (!found) return null;
+  const taken = new Set(Object.keys(S.labels || {}).map((key) => key.split(':')[1]));
+  const words = want.replace(/[^a-z0-9 ]+/g, ' ').split(' ').filter((word) => word.length > 2 && !['the', 'and', 'for', 'with', 'from', 'this', 'that'].includes(word));
+  const base = (words.slice(0, 2).join('-') || (item.kind === 'tbl' ? 'table' : 'figure')).replace(/^[^a-z]+/, '') || 'item';
+  let ident = base;
+  for (let n = 2; taken.has(ident); n += 1) ident = `${base}-${n}`;
+  const { node, offset, rows, at } = found;
+  const opening = /^\s*:::/.test(rows[0] || '');
+  if (opening) rows.splice(1, 0, `id: ${ident}`);
+  else {
+    const row = rows[at];
+    rows[at] = /\{[^}]*\}\s*$/.test(row) ? row.replace(/\{([^}]*)\}\s*$/, (all, inner) => `{#${ident} ${inner.trim()}}`.replace(/ \}$/, '}')) : `${row.replace(/\s+$/, '')} {#${ident}}`;
+  }
+  FLOW.editor.view.dispatch(FLOW.editor.state.tr.setNodeMarkup(offset, null, { ...node.attrs, src: rows.join('\n') }));
+  S.labels = { ...(S.labels || {}), [`${item.kind}:${ident}`]: item.label };
+  S.unnamed = (S.unnamed || []).filter((other) => other !== item);
+  return `${item.kind}:${ident}`;
+}
+
 function flowAtCheck(term, from, to) {
   const low = term.toLowerCase();
-  const list = flowAtItems().filter((item) => !low || item.words.toLowerCase().includes(low)).slice(0, 11);
+  const rank = (item) => {
+    const words = item.words.toLowerCase();
+    if (!low) return 0;
+    if (words.startsWith(low)) return 0;
+    if (words.split(/[^a-z0-9]+/).some((word) => word.startsWith(low))) return 1;
+    if (words.includes(low)) return 2;
+    if (item.keys.toLowerCase().includes(low)) return 3;
+    return 9;
+  };
+  const list = flowAtItems().map((item, order) => ({ item, order, score: rank(item) })).filter((entry) => entry.score < 9).sort((a, b) => a.score - b.score || a.order - b.order).map((entry) => entry.item).slice(0, 11);
   if (low.length >= 2) {
     const blocks = [...FLOW_ACTIONS, ...TEMPLATES].filter((template) => templateMatches(template, low) || (template.words && templateMatches({ label: template.words, group: '' }, low)));
     blocks.slice(0, Math.max(3, 9 - list.length)).forEach((template) => list.push({ label: template.label, group: 'Insert', icon: template.icon || 'box', hint: 'Insert', insert: template, words: '' }));
   }
-  if (typeof openSourceLookup === 'function') list.push({ label: 'Add a new source', group: 'Source', icon: 'plus', hint: 'DOI, ISBN or link', addSource: true, words: '' });
+  if (typeof openSourceLookup === 'function') list.push({ label: 'Add a new source', group: 'Source', icon: 'plus', hint: 'New', addSource: true, words: '' });
   if (FLOW.slash && FLOW.slash.mode !== 'at') flowSlashClose();
   if (!FLOW.slash) {
     FLOW.slash = { box: h('div', { class: 'fmenu fslash' }), index: 0, mode: 'at' };
@@ -134,7 +187,9 @@ function flowSlashRun(i) {
     flowSlashClose();
     FLOW.editor.view.dispatch(FLOW.editor.state.tr.delete(slash.from, slash.to));
     FLOW.keep = { from: slash.from, to: slash.from };
+    const typed = String(slash.term || '').replace(/[_-]+/g, ' ').trim();
     openSourceLookup({
+      author: typed && !/\d/.test(typed) ? typed.replace(/^./, (first) => first.toUpperCase()) : '',
       onInsert: (key, info) => {
         flowPull();
         const spot = FLOW.keep || { from: slash.from, to: slash.from };
@@ -144,14 +199,32 @@ function flowSlashRun(i) {
     });
     return;
   }
+  if (slash.mode === 'at' && template.name) {
+    flowSlashClose();
+    const key = flowNameFloat(template.name);
+    if (!key) {
+      toast(`Could not find ${template.name.label} to link to`, true);
+      return;
+    }
+    const node = FLOW.editor.schema.nodes.chip.create({ kind: 'ref', src: `@${key}`, label: template.name.label });
+    const tr = FLOW.editor.state.tr.replaceWith(slash.from, slash.to, node);
+    FLOW.editor.view.dispatch(tr.setSelection(TT.TextSelection.create(tr.doc, slash.from + 1)));
+    return;
+  }
   if (slash.mode === 'at') {
     flowSlashClose();
     const node = FLOW.editor.schema.nodes.chip.create({ kind: template.chip, src: template.src, label: template.label });
     const tr = FLOW.editor.state.tr.replaceWith(slash.from, slash.to, node);
     FLOW.editor.view.dispatch(tr.setSelection(TT.TextSelection.create(tr.doc, slash.from + 1)));
+    if (template.chip === 'cite') flowCiteMergeAt(slash.from);
     return;
   }
-  FLOW.editor.view.dispatch(FLOW.editor.state.tr.delete(slash.from, slash.to));
+  let cut = slash.from;
+  if (template.id === 'footnote') {
+    const doc = FLOW.editor.state.doc;
+    while (cut > 1 && doc.textBetween(cut - 1, cut, '', '￼') === ' ' && doc.textBetween(cut - 2, cut - 1, '', '￼').trim()) cut -= 1;
+  }
+  FLOW.editor.view.dispatch(FLOW.editor.state.tr.delete(cut, slash.to));
   flowSlashClose(true);
   if (template.action) return template.action();
   flowInsertTemplate(template);
@@ -209,7 +282,7 @@ function flowFindOpen(replace) {
       flowFindCount();
       flowFindReveal();
     };
-    input.addEventListener('input', () => push({ term: input.value, index: 0 }));
+    input.addEventListener('input', () => push({ term: input.value, from: FLOW.find.origin || 0 }));
     const step = (dir) => {
       const state = FLOW_FIND_KEY.getState(FLOW.editor.state);
       if (!state.matches.length) return;
@@ -249,7 +322,7 @@ function flowFindOpen(replace) {
       const state = FLOW_FIND_KEY.getState(FLOW.editor.state);
       const match = state.matches[state.index];
       if (!match) return;
-      FLOW.editor.view.dispatch(FLOW.editor.state.tr.insertText(swap.value, match.from, match.to));
+      FLOW.editor.view.dispatch(FLOW.editor.state.tr.insertText(flowCaseLike(FLOW.editor.state.doc.textBetween(match.from, match.to, ' '), swap.value), match.from, match.to));
       flowFindCount();
       flowFindReveal();
     });
@@ -258,7 +331,7 @@ function flowFindOpen(replace) {
       if (!state.matches.length) return;
       let tr = FLOW.editor.state.tr;
       [...state.matches].reverse().forEach((match) => {
-        tr = tr.insertText(swap.value, match.from, match.to);
+        tr = tr.insertText(flowCaseLike(tr.doc.textBetween(match.from, match.to, ' '), swap.value), match.from, match.to);
       });
       const done = state.matches.length;
       FLOW.editor.view.dispatch(tr);
@@ -270,12 +343,22 @@ function flowFindOpen(replace) {
   box.classList.toggle('with-swap', replace || box.classList.contains('with-swap'));
   reveal(box);
   const { from, to } = FLOW.editor.state.selection;
+  FLOW.find.origin = from;
   const picked = FLOW.editor.state.doc.textBetween(from, to, ' ');
   if (picked && picked.length < 80 && !picked.includes('\n')) input.value = picked;
   input.focus();
   input.select();
-  FLOW.editor.view.dispatch(FLOW.editor.state.tr.setMeta(FLOW_FIND_KEY, { term: input.value, index: 0 }).setMeta('addToHistory', false));
+  FLOW.editor.view.dispatch(FLOW.editor.state.tr.setMeta(FLOW_FIND_KEY, { term: input.value, from }).setMeta('addToHistory', false));
   flowFindCount();
+  flowFindReveal();
+}
+
+function flowCaseLike(found, word) {
+  if (FLOW.find && FLOW.find.cs) return word;
+  if (!word || !/[a-z]/i.test(found)) return word;
+  if (found.length > 1 && found === found.toUpperCase()) return word.toUpperCase();
+  if (found[0] === found[0].toUpperCase() && found[0] !== found[0].toLowerCase()) return word[0].toUpperCase() + word.slice(1);
+  return word;
 }
 
 function flowFindCount() {

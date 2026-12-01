@@ -23,6 +23,10 @@ const COVER_ART = {
 function coverText(label, key, placeholder = '') {
   const input = h('input', { type: 'text', spellcheck: 'false', placeholder });
   input.value = headerValue(key);
+  if (key === 'session' && !input.value) {
+    const found = String(S.source || '').split(/\n---/)[0].match(/^cover-line\s*:\s*session\s*:\s*(.+)$/im);
+    if (found) input.value = found[1].trim();
+  }
   input.addEventListener('input', () => setHeader(key, input.value));
   return line(label, h('div', { class: 'field' }, input));
 }
@@ -101,16 +105,20 @@ function openCover() {
       'Details',
       coverText('Title', 'title'),
       coverText('Research question', 'question', 'Your research question'),
-      coverText('Subtitle', 'subtitle'),
+      ...(style === 'classic' ? [] : [coverText('Subtitle', 'subtitle')]),
       coverText('Subject', 'subject'),
       coverText('Category', 'category', 'Language essays only'),
-      coverText('Author', 'author', style === 'classic' ? 'Not printed: IB covers are anonymous' : ''),
-      coverText('Candidate', 'candidate', 'Candidate number'),
-      coverText('School', 'school'),
-      coverText('Supervisor', 'supervisor'),
       coverText('Session', 'session', 'May 2027'),
-      coverText('Course', 'course'),
-      line('Date', h('div', { class: 'inline-row' }, h('div', { class: 'field' }, dateInput), today)),
+      ...(style === 'classic'
+        ? [h('p', { class: 'hint', text: 'The IB cover is anonymous, so your name, school and candidate number are not printed.' })]
+        : [
+          coverText('Author', 'author'),
+          coverText('Candidate', 'candidate', 'Candidate number'),
+          coverText('School', 'school'),
+          coverText('Supervisor', 'supervisor'),
+          coverText('Course', 'course'),
+          line('Date', h('div', { class: 'inline-row' }, h('div', { class: 'field' }, dateInput), today)),
+        ]),
     ),
     section(
       'Colours',

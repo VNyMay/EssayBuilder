@@ -79,9 +79,11 @@ function checkTick() {
     return;
   }
   const pages = S.pages ? S.pages.length : 0;
-  if (S.source === CHECK.seenSource && pages === CHECK.seenPages) return;
+  const issues = (S.issues || []).map((item) => `${item.level}:${item.text}`).join('|');
+  if (S.source === CHECK.seenSource && pages === CHECK.seenPages && issues === CHECK.seenIssues) return;
   CHECK.seenSource = S.source;
   CHECK.seenPages = pages;
+  CHECK.seenIssues = issues;
   clearTimeout(CHECK.timer);
   CHECK.timer = setTimeout(checkRefresh, 900);
 }

@@ -27,12 +27,17 @@ function flowToolbar() {
     if (top && top.type.name === 'heading') items.push(...flowHeadingItems($from.before(1), top));
     flowMenu(style, items);
   });
-  const size = h('button', { type: 'button', class: 'fpick size', title: 'Size' });
-  size.addEventListener('mousedown', (event) => {
-    event.preventDefault();
-    const now = (flowFmtAt().find((item) => item.key === 'size') || {}).value;
-    flowMenu(size, [{ label: 'Default', on: !now, run: () => flowSetFmt('size', '') }, ...FLOW_SIZES.map((value) => ({ label: value, on: now === value, run: () => flowSetFmt('size', value) }))]);
+  const size = numberBox({
+    className: 'fpick size',
+    title: 'Size: type any number, or use the arrow',
+    choices: [{ value: '', label: 'Default' }, ...FLOW_SIZES],
+    min: 4,
+    max: 200,
+    base: () => parseFloat(S.settings && S.settings['font-size']) || 11,
+    onPick: (value) => flowSetFmt('size', value),
   });
+  size.addEventListener('mousedown', () => flowPopClose());
+  size.addEventListener('numbox-done', () => FLOW.editor && FLOW.editor.commands.focus());
   const font = h('button', { type: 'button', class: 'fpick font', title: 'Font' });
   font.addEventListener('mousedown', (event) => {
     event.preventDefault();
@@ -51,7 +56,12 @@ function flowToolbar() {
     ['right', 'alignRight', 'Right', 'Ctrl+Shift+R'],
     ['justify', 'alignJustify', 'Justify', 'Ctrl+Shift+J'],
   ].map(([value, name, label, keys]) => ({ label, icon: name, hint: keys, on: flowCurrentAlign() === value, run: () => flowAlign(value) }))), 'align');
-  const add = h('button', { type: 'button', class: 'fpick addmenu', title: 'Add maths, a citation, a footnote, a table, a chart...', html: `${icon('plus', 16)}<span>Add</span>${icon('chevron', 14)}` });
+  const add = h('button', { type: 'button', class: 'fpick addmenu', title: 'Add anything: maths, citation, footnote, table, chart, image...', html: `${icon('plus', 16)}<span>Add</span>${icon('chevron', 14)}` });
+  add.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' && event.key !== ' ' && event.key !== 'ArrowDown') return;
+    event.preventDefault();
+    flowAddMenu(add);
+  });
   add.addEventListener('mousedown', (event) => {
     event.preventDefault();
     flowAddMenu(add);
@@ -61,32 +71,49 @@ function flowToolbar() {
     [style, font, size],
     [btn('bold', 'Bold (Ctrl+B)', chain((c) => c.toggleBold())), btn('italic', 'Italic (Ctrl+I)', chain((c) => c.toggleItalic())), btn('underline', 'Underline (Ctrl+U)', chain((c) => c.toggleUnderline())), fx],
     [align, btn('list', 'Bullets (Ctrl+Shift+8)', chain((c) => c.toggleBulletList())), btn('listOrdered', 'Numbers (Ctrl+Shift+7)', chain((c) => c.toggleOrderedList())), btn('link', 'Link', (b) => flowLinkPop(b))],
-    [add],
+    [btn('image', 'Image', () => flowQuickInsert('Image'), 'quick'), btn('table', 'Table', () => flowQuickInsert('Table'), 'quick'), add],
   ];
   groups.forEach((group, index) => {
     if (index) bar.append(sep());
     bar.append(...group);
   });
+  new ResizeObserver(() => flowFitBar(bar)).observe(bar);
   bar.append(h('span', { class: 'fgrow' }), btn('note', 'Add a note (Ctrl+Alt+M)', flowNoteAdd), btn('search', 'Find and replace (Ctrl+F)', () => flowFindOpen(false)));
   return bar;
 }
 
+function flowFitBar(bar) {
+  if (!bar || bar.hidden) return;
+  bar.classList.remove('t1', 't2', 't3');
+  for (const level of ['t1', 't2', 't3']) {
+    if (bar.scrollWidth <= bar.clientWidth + 1) return;
+    bar.classList.add(level);
+  }
+}
+
 function flowAddMenu(anchor) {
-  const block = (label, iconName, extra = {}) => {
-    const found = TEMPLATES.find((item) => item.label === label);
-    return found ? { label, icon: iconName, run: () => flowInsertTemplate(found), ...extra } : null;
-  };
-  flowMenu(anchor, [
-    { label: 'Maths', icon: 'equation', hint: 'Ctrl+M', run: () => flowNewChip('math') },
-    { label: 'Citation', icon: 'bibliography', hint: '@', run: () => flowCitePop(anchor) },
-    { label: 'Figure or table reference', icon: 'hash', hint: '@', run: () => flowRefPop(anchor) },
-    { label: 'Footnote', icon: 'footnote', run: () => flowNewChip('note') },
-    block('Table', 'table', { cls: 'sep-top' }),
-    block('Chart', 'chart'),
-    block('Image', 'image'),
-    block('Page break', 'pagebreak', { hint: 'Ctrl+Enter' }),
-    { label: 'All blocks…', icon: 'box', hint: '/', run: () => setTimeout(() => reveal($('#palette')), 0) },
-  ].filter(Boolean));
+  flowPopClose();
+  const palette = $('#palette');
+  if (!palette) return;
+  if (!palette.hidden && !palette.classList.contains('leaving') && FLOW.paletteAnchor === anchor) {
+    conceal(palette);
+    return;
+  }
+  FLOW.paletteAnchor = anchor;
+  flowPaletteActions();
+  const search = palette.querySelector('.palette-search');
+  if (search) {
+    search.value = '';
+    search.dispatchEvent(new Event('input'));
+  }
+  if (palette.hidden) reveal(palette);
+  else palette.dispatchEvent(new Event('replace'));
+  if (search) setTimeout(() => search.focus({ preventScroll: true }), 0);
+}
+
+function flowQuickInsert(label) {
+  const found = TEMPLATES.find((item) => item.label === label);
+  if (found) flowInsertTemplate(found);
 }
 
 function flowFxMenu(anchor) {
@@ -128,8 +155,8 @@ function flowFxMenu(anchor) {
   box.append(
     h('div', { class: 'fx-row' },
       toggle('strike', 'Strike', editor.isActive('strike'), () => editor.chain().focus().toggleStrike().run()),
-      toggle('superscript', 'Super', editor.isActive('superscript'), () => editor.chain().focus().toggleSuperscript().run()),
-      toggle('subscript', 'Sub', editor.isActive('subscript'), () => editor.chain().focus().toggleSubscript().run())),
+      toggle('superscript', 'Super', editor.isActive('superscript'), () => editor.chain().focus().unsetSubscript().toggleSuperscript().run()),
+      toggle('subscript', 'Sub', editor.isActive('subscript'), () => editor.chain().focus().unsetSuperscript().toggleSubscript().run())),
     h('div', { class: 'fx-label', text: 'Colour' }),
     swatches('color', FLOW_COLORS),
     h('div', { class: 'fx-label', text: 'Highlight' }),
@@ -173,7 +200,7 @@ function flowPaintBar() {
   const fmt = flowFmtAt();
   const size = (fmt.find((item) => item.key === 'size') || {}).value;
   const font = (fmt.find((item) => item.key === 'font') || {}).value;
-  FLOW.bar.querySelector('.fpick.size').innerHTML = `<span>${size || (S.settings && S.settings['font-size']) || '11'}</span>${icon('chevron', 14)}`;
+  FLOW.bar.querySelector('.fpick.size').setValue(size || (S.settings && S.settings['font-size']) || '11');
   const fontBtn = FLOW.bar.querySelector('.fpick.font');
   fontBtn.innerHTML = `<span>${font || (S.settings && S.settings.font) || 'Cambria'}</span>${icon('chevron', 14)}`;
   fontBtn.firstChild.style.fontFamily = `"${font || (S.settings && S.settings.font) || 'Cambria'}"`;
@@ -184,17 +211,38 @@ function flowPaintBar() {
 function flowMenu(anchor, items) {
   flowPopClose();
   const menu = h('div', { class: 'fmenu' });
+  const rows = {};
   items.forEach((item) => {
     const row = h('button', { type: 'button', class: `frow${item.on ? ' on' : ''} ${item.cls || ''}` });
     if (item.icon) row.append(h('span', { class: 'frow-icon small', html: icon(item.icon, 16) }));
+    if ('check' in item) {
+      row.classList.add('checkable');
+      row.classList.toggle('checked', Boolean(item.check));
+      row.setAttribute('role', 'menuitemcheckbox');
+      row.setAttribute('aria-checked', String(Boolean(item.check)));
+      row.append(h('span', { class: 'frow-check', html: icon('check', 15) }));
+    }
     const text = h('span', { class: 'frow-main', text: item.label });
     if (item.style) text.style.cssText = item.style;
     row.append(text);
     if (item.hint) row.append(h('span', { class: 'frow-hint', text: item.hint }));
+    let current = item;
+    if (item.key) rows[item.key] = { row, set: (next) => { current = next; } };
     row.addEventListener('mousedown', (event) => {
       event.preventDefault();
-      flowPopClose();
-      item.run();
+      if (!current.keep) {
+        flowPopClose();
+        current.run();
+        return;
+      }
+      current.run();
+      (current.refresh ? current.refresh() : []).forEach((next) => {
+        const slot = rows[next.key];
+        if (!slot) return;
+        slot.set(next);
+        slot.row.classList.toggle('checked', Boolean(next.check));
+        slot.row.setAttribute('aria-checked', String(Boolean(next.check)));
+      });
     });
     menu.append(row);
   });
@@ -212,9 +260,20 @@ function flowPlacePop(node, anchor) {
   const rect = anchor.getBoundingClientRect();
   const box = node.getBoundingClientRect();
   const width = box.width;
-  const height = box.height;
+  const bar = document.getElementById('fbar');
+  const ceiling = bar && !bar.hidden && !(anchor instanceof Node && bar.contains(anchor)) ? bar.getBoundingClientRect().bottom + 6 : 8;
+  const floor = document.getElementById('statusbar') && getComputedStyle(document.getElementById('statusbar')).display !== 'none' ? document.getElementById('statusbar').getBoundingClientRect().top - 6 : window.innerHeight - 8;
+  const roomBelow = floor - rect.bottom - 6;
+  const roomAbove = rect.top - 6 - ceiling;
+  let height = box.height;
+  let up = height > roomBelow && height <= roomAbove;
+  if (height > roomBelow && height > roomAbove) {
+    up = roomAbove > roomBelow;
+    height = Math.max(roomAbove, roomBelow);
+    node.style.maxHeight = `${height / zoom}px`;
+    node.style.overflowY = 'auto';
+  }
   const left = Math.max(8, Math.min(window.innerWidth - width - 8, rect.left));
-  const up = rect.bottom + 6 + height > window.innerHeight - 8 && rect.top - 6 - height > 8;
   node.style.left = `${left / zoom}px`;
   node.style.top = `${(up ? rect.top - 6 - height : rect.bottom + 6) / zoom}px`;
   node.style.transformOrigin = `${Math.max(14, Math.min(width - 14, rect.left + rect.width / 2 - left)) / zoom}px ${up ? '100%' : '0'}`;
@@ -233,6 +292,9 @@ function flowPopOutside(event) {
 }
 
 function flowPopClose() {
+  const save = FLOW.popSave;
+  FLOW.popSave = null;
+  if (typeof CSS !== 'undefined' && CSS.highlights) CSS.highlights.delete('flow-pick');
   document.removeEventListener('mousedown', flowPopOutside, true);
   if (FLOW.popAnchor && FLOW.popAnchor.classList) FLOW.popAnchor.classList.remove('popped');
   FLOW.popAnchor = null;
@@ -241,6 +303,7 @@ function flowPopClose() {
     FLOW.pop = null;
     conceal(node, true);
   }
+  if (save) save();
 }
 
 function flowFontMenu(anchor) {
@@ -274,7 +337,7 @@ function flowColorMenu(anchor, key) {
   flowPlacePop(box, anchor);
 }
 
-function flowInputPop(anchor, { value = '', placeholder = '', preview = null, onDone, onRemove = null, multiline = false }) {
+function flowInputPop(anchor, { value = '', placeholder = '', preview = null, onDone, onRemove = null, multiline = false, keep = false }) {
   flowPopClose();
   const box = h('div', { class: 'fmenu finput' });
   const input = h(multiline ? 'textarea' : 'input', { type: 'text', class: 'fpop-input', spellcheck: multiline ? 'true' : 'false', placeholder });
@@ -288,6 +351,7 @@ function flowInputPop(anchor, { value = '', placeholder = '', preview = null, on
   };
   const done = () => {
     const text = input.value;
+    FLOW.popSave = null;
     flowPopClose();
     onDone(text);
   };
@@ -299,6 +363,11 @@ function flowInputPop(anchor, { value = '', placeholder = '', preview = null, on
       done();
     } else if (event.key === 'Escape') {
       event.preventDefault();
+      if (keep && input.value.trim() && input.value !== value) {
+        done();
+        return;
+      }
+      FLOW.popSave = null;
       flowPopClose();
       FLOW.editor.commands.focus();
     }
@@ -322,6 +391,9 @@ function flowInputPop(anchor, { value = '', placeholder = '', preview = null, on
   box.append(row);
   if (preview) box.append(show);
   flowPlacePop(box, anchor);
+  if (keep) FLOW.popSave = () => {
+    if (input.value.trim() && input.value !== value) onDone(input.value);
+  };
   paint();
   setTimeout(() => {
     input.focus();
@@ -344,6 +416,7 @@ function flowNewChip(kind) {
     flowInputPop(anchor, {
       value: picked,
       placeholder: 'x^2 + sqrt(y)/2',
+      keep: true,
       preview: (text) => (text.trim() ? mathHtml(text) : ''),
       onDone: (text) => {
         if (!text.trim()) return FLOW.editor.commands.focus();
@@ -355,6 +428,7 @@ function flowNewChip(kind) {
       value: picked,
       placeholder: 'Footnote',
       multiline: true,
+      keep: true,
       onDone: (text) => {
         if (!text.trim()) return FLOW.editor.commands.focus();
         flowPutChip(from, to, 'note', `^[${text.trim().replace(/\]/g, '\\]')}]`, '†');
@@ -381,7 +455,7 @@ function flowPutCite(from, to, key, label) {
     at = a + 1;
   } else if (b > a) FLOW.editor.view.dispatch(FLOW.editor.state.tr.delete(a, b));
   flowPutChip(at, at, 'cite', `[@${key}]`, label);
-  return at;
+  return flowCiteMergeAt(at);
 }
 
 function flowChipPop(dom, pos) {
@@ -430,7 +504,8 @@ function flowPickList(anchor, items, { empty, onPick, onRemove = null, extra = n
       });
       return row;
     }));
-    if (!shown.length) list.append(h('div', { class: 'fempty', text: empty }));
+    FLOW.pickTerm = input.value.trim();
+    if (!shown.length) list.append(h('div', { class: 'fempty', text: items.length && term ? 'Nothing matches' : empty }));
   };
   input.addEventListener('input', () => {
     index = 0;
@@ -486,13 +561,19 @@ function flowCitePop(anchor, existing = null) {
     extra.addEventListener('mousedown', (event) => {
       event.preventDefault();
       flowPopClose();
-      FLOW.keep = { from, to };
+      FLOW.keep = existing ? { from: existing.pos, to: existing.pos + 1 } : { from, to };
+      const typed = String(FLOW.pickTerm || '').trim();
       openSourceLookup({
+        author: typed && !/\d/.test(typed) ? typed.replace(/^./, (first) => first.toUpperCase()) : '',
         onInsert: (key, info) => {
           flowPull();
           const spot = FLOW.keep || { from, to };
           FLOW.keep = null;
-          flowPutCite(spot.from, spot.to, key, (info && info.label) || `(${key})`);
+          const at = existing ? flowPutCite(spot.to, spot.to, key, (info && info.label) || `(${key})`) : flowPutCite(spot.from, spot.to, key, (info && info.label) || `(${key})`);
+          requestAnimationFrame(() => {
+            const dom = FLOW.editor.view.nodeDOM(at);
+            if (dom && dom.nodeType === 1) flowCiteCard(dom, at, 'last');
+          });
         },
       });
     });
@@ -512,7 +593,7 @@ function flowCitePop(anchor, existing = null) {
         const at = flowPutCite(from, to, item.key, `(${item.key})`);
         requestAnimationFrame(() => {
           const dom = FLOW.editor.view.nodeDOM(at);
-          if (dom && dom.nodeType === 1) flowCiteCard(dom, at, true);
+          if (dom && dom.nodeType === 1) flowCiteCard(dom, at, 'last');
         });
       }
     },
@@ -536,16 +617,52 @@ function flowRefPop(anchor, existing = null) {
   });
 }
 
+function flowCleanUrl(url) {
+  const text = String(url || '').trim();
+  if (!text) return '';
+  if (/^[a-z][a-z0-9+.-]*:/i.test(text) || text.startsWith('#') || text.startsWith('/')) return text;
+  if (/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(text)) return `mailto:${text}`;
+  return `https://${text.replace(/^\/+/, '')}`;
+}
+
+function flowLinkMenu(dom) {
+  const editor = FLOW.editor;
+  const url = dom.dataset.url || '';
+  const pos = editor.view.posAtDOM(dom, 0);
+  editor.chain().setTextSelection(pos).extendMarkRange('rlink').run();
+  const shown = url.replace(/^https?:\/\//, '').replace(/^mailto:/, '');
+  flowMenu(dom, [
+    { label: `Open ${shown.length > 38 ? `${shown.slice(0, 36)}…` : shown}`, icon: 'link', run: () => api('/api/link', { url }).catch(() => window.open(url, '_blank', 'noopener')) },
+    { label: 'Edit link', icon: 'textIcon', run: () => flowLinkPop(dom) },
+    { label: 'Remove link', icon: 'trash', cls: 'danger', run: () => editor.chain().focus().extendMarkRange('rlink').unsetMark('rlink').run() },
+  ]);
+}
+
+function flowKeepPick(from, to) {
+  if (typeof Highlight === 'undefined' || !CSS.highlights || from === to) return;
+  try {
+    const view = FLOW.editor.view;
+    const start = view.domAtPos(from);
+    const end = view.domAtPos(to);
+    const range = document.createRange();
+    range.setStart(start.node, start.offset);
+    range.setEnd(end.node, end.offset);
+    CSS.highlights.set('flow-pick', new Highlight(range));
+  } catch (error) {
+    CSS.highlights.delete('flow-pick');
+  }
+}
+
 function flowLinkPop(anchor) {
   const editor = FLOW.editor;
   const now = editor.getAttributes('rlink').url || '';
   const { from, to, empty } = editor.state.selection;
   flowInputPop(anchor, {
     value: now,
-    placeholder: 'https://',
+    placeholder: 'Paste or type a link',
     onRemove: now ? () => editor.chain().focus().extendMarkRange('rlink').unsetMark('rlink').run() : null,
     onDone: (url) => {
-      const clean = url.trim();
+      const clean = flowCleanUrl(url);
       if (!clean) return editor.commands.focus();
       if (empty && !now) {
         const tr = editor.state.tr.insertText(clean, from, to);
@@ -557,4 +674,5 @@ function flowLinkPop(anchor) {
       editor.chain().focus().setTextSelection({ from, to }).extendMarkRange('rlink').setMark('rlink', { url: clean }).run();
     },
   });
+  flowKeepPick(from, to);
 }

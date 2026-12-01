@@ -41,6 +41,11 @@ const FlowFind = () => TT.Extension.create({
           if (!meta && !tr.docChanged) return old;
           const next = { ...old, ...(meta || {}) };
           next.matches = flowFindMatches(state.doc, next.term, next.cs);
+          if (meta && typeof meta.from === 'number') {
+            const ahead = next.matches.findIndex((match) => match.from >= meta.from);
+            next.index = ahead >= 0 ? ahead : 0;
+          }
+          delete next.from;
           if (next.index >= next.matches.length) next.index = 0;
           next.deco = TT.DecorationSet.create(state.doc, next.matches.map((match, i) => TT.Decoration.inline(match.from, match.to, { class: i === next.index ? 'find-hit now' : 'find-hit' })));
           return next;
@@ -49,6 +54,77 @@ const FlowFind = () => TT.Extension.create({
       props: {
         decorations(state) {
           return FLOW_FIND_KEY.getState(state).deco;
+        },
+      },
+    })];
+  },
+});
+
+const FLOW_UNITS_KEY = new TT.PluginKey('flowUnits');
+const FLOW_UNIT_RX = new RegExp(String.raw`(?<![\p{L}\p{N}_.,])\d+(?:[.,]\d+)* (?:%|°C|°F|°|K|nm|µm|μm|mm|cm|m|km|mg|g|kg|µg|μg|ms|s|min|h|mL|ml|L|dm³|cm³|m³|m²|cm²|km²|mol|mmol|M|mM|J|kJ|MJ|W|kW|MW|N|kN|Pa|kPa|atm|Hz|kHz|MHz|GHz|V|mV|mA|Ω|kΩ|dB|ppm|KB|MB|GB|TB|kB|bit|bits|bytes|px|USD|EUR|GBP)(?![\p{L}\p{N}_²³])`, 'gu');
+
+function flowUnitDecos(node, pos) {
+  const out = [];
+  node.forEach((child, offset) => {
+    if (!child.isText || !/\d /.test(child.text)) return;
+    FLOW_UNIT_RX.lastIndex = 0;
+    let match = FLOW_UNIT_RX.exec(child.text);
+    while (match) {
+      const from = pos + 1 + offset + match.index;
+      out.push(TT.Decoration.inline(from, from + match[0].length, { class: 'unit-keep' }));
+      match = FLOW_UNIT_RX.exec(child.text);
+    }
+  });
+  return out;
+}
+
+function flowUnitsAll(doc) {
+  const out = [];
+  doc.descendants((node, pos) => {
+    if (!node.isTextblock) return true;
+    out.push(...flowUnitDecos(node, pos));
+    return false;
+  });
+  return TT.DecorationSet.create(doc, out);
+}
+
+const FlowUnits = () => TT.Extension.create({
+  name: 'flowUnits',
+  addProseMirrorPlugins() {
+    return [new TT.Plugin({
+      key: FLOW_UNITS_KEY,
+      state: {
+        init: (_, state) => flowUnitsAll(state.doc),
+        apply(tr, old, _, state) {
+          if (!tr.docChanged) return old;
+          if (tr.steps.length > 6) return flowUnitsAll(state.doc);
+          let set = old.map(tr.mapping, tr.doc);
+          const ranges = [];
+          tr.mapping.maps.forEach((map, index) => {
+            map.forEach((oldStart, oldEnd, newStart, newEnd) => {
+              let from = newStart;
+              let to = newEnd;
+              tr.mapping.maps.slice(index + 1).forEach((later) => {
+                from = later.map(from, -1);
+                to = later.map(to, 1);
+              });
+              ranges.push([from, to]);
+            });
+          });
+          ranges.forEach(([from, to]) => {
+            state.doc.nodesBetween(Math.max(0, from), Math.min(state.doc.content.size, to), (node, pos) => {
+              if (!node.isTextblock) return true;
+              const end = pos + node.nodeSize;
+              set = set.remove(set.find(pos, end)).add(state.doc, flowUnitDecos(node, pos));
+              return false;
+            });
+          });
+          return set;
+        },
+      },
+      props: {
+        decorations(state) {
+          return FLOW_UNITS_KEY.getState(state);
         },
       },
     })];
@@ -217,6 +293,7 @@ function flowExtensions() {
     FlowCallout(),
     FlowKeys(),
     FlowFind(),
+    FlowUnits(),
     FlowNumbers(),
     FlowFocus(),
     FlowDir(),
@@ -234,7 +311,8 @@ function flowExtensions() {
 }
 
 function flowMount() {
-  if (FLOW.root) return;
+  if (FLOW.root && FLOW.editor) return;
+  if (FLOW.root) FLOW.root.remove();
   FLOW.root = h('div', { id: 'flow', hidden: true });
   FLOW.front = h('div', { class: 'flow-front' });
   FLOW.sheet = h('div', { class: 'flow-sheet' });
@@ -253,7 +331,40 @@ function flowMount() {
     editorProps: {
       attributes: { spellcheck: 'true', lang: 'en', class: 'flow-doc' },
       handleKeyDown: (view, event) => flowSlashKey(event),
-      handlePaste: (view, event) => flowPasteFiles(event),
+      handleDOMEvents: {
+        mousedown: (view, event) => {
+          if (event.button !== 0 || event.shiftKey || event.detail > 1 || !FLOW.gaps) return false;
+          const gap = FLOW.gaps.find((item) => {
+            if (item.kind === 'end' || item.kind === 'piece' || !item.el.isConnected) return false;
+            const rect = item.el.getBoundingClientRect();
+            return rect.height > 6 && event.clientY >= rect.top && event.clientY <= rect.bottom;
+          });
+          if (!gap) return false;
+          let at = null;
+          try {
+            at = view.posAtDOM(gap.el, 0);
+          } catch (error) {
+            return false;
+          }
+          const sel = TT.Selection.near(view.state.doc.resolve(Math.max(0, at)), -1);
+          event.preventDefault();
+          view.dispatch(view.state.tr.setSelection(sel));
+          view.focus();
+          return true;
+        },
+      },
+      handleClick: (view, pos, event) => {
+        const link = event.target.closest && event.target.closest('.rlink');
+        if (!link || event.shiftKey) return false;
+        if (event.ctrlKey || event.metaKey) {
+          const url = link.dataset.url || '';
+          api('/api/link', { url }).catch(() => window.open(url, '_blank', 'noopener'));
+          return true;
+        }
+        setTimeout(() => flowLinkMenu(link), 0);
+        return false;
+      },
+      handlePaste: (view, event) => flowPasteFiles(event) || flowPastePlain(view, event),
       transformPastedHTML: (html) => flowWordLists(html)
         .replace(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi, (whole, attrs, inner) => `<a${attrs}>${inner.replace(/text-decoration(-line)?\s*:\s*underline\s*;?/gi, '').replace(/<\/?u>/gi, '')}</a>`)
         .replace(/color\s*:\s*(#1155cc|rgb\(17,\s*85,\s*204\)|#0563c1)\s*;?/gi, ''),
@@ -273,14 +384,24 @@ function flowMount() {
         });
       }
     },
+    onTransaction: () => {
+      if (FLOW.barQueued) return;
+      FLOW.barQueued = true;
+      requestAnimationFrame(() => {
+        FLOW.barQueued = false;
+        if (FLOW.editor && FLOW.bar) flowPaintBar();
+      });
+    },
     onSelectionUpdate: () => {
+      if (FLOW.on) requestAnimationFrame(flowOutlineActive);
+      if (FLOW.on) flowDuckSoon();
       flowSelectionChanged();
       flowSlashCheck();
       flowFocusPaint();
     },
   });
   FLOW.bar = flowToolbar();
-  document.body.append(FLOW.bar);
+  (document.getElementById('bar') || document.body.lastChild).after(FLOW.bar);
   flowHandleMount();
   ['keydown', 'copy', 'cut', 'paste'].forEach((name) => FLOW.root.addEventListener(name, (event) => {
     if (name === 'keydown' && event.key === 'Escape') {
@@ -304,8 +425,26 @@ function flowSelectedWords() {
   if (!FLOW.on || !FLOW.editor) return 0;
   const { from, to, empty } = FLOW.editor.state.selection;
   if (empty) return 0;
-  const text = FLOW.editor.state.doc.textBetween(from, to, ' ', ' ');
-  return (text.match(/[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu) || []).length;
+  const doc = FLOW.editor.state.doc;
+  const count = (text) => (text.match(/\d{1,3}(?:,\d{3})+(?:\.\d+)?(?![\d,])|[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu) || []).length;
+  let words = 0;
+  let ending = false;
+  doc.forEach((node, offset) => {
+    if (node.type.name === 'heading' && node.attrs.level === 1) ending = FLOW_END.some((word) => node.textContent.trim().toLowerCase().startsWith(word));
+    if (ending || node.type.name === 'figureBlock' || offset + node.nodeSize <= from || offset >= to) return;
+    let text = '';
+    node.descendants((child, pos) => {
+      if (child.isBlock && text) text += ' ';
+      if (!child.isText) return true;
+      const at = offset + 1 + pos;
+      const a = Math.max(from, at);
+      const b = Math.min(to, at + child.text.length);
+      if (b > a) text += child.text.slice(a - at, b - at);
+      return false;
+    });
+    words += count(text);
+  });
+  return words;
 }
 
 const FlowChipText = () => TT.Extension.create({

@@ -24,7 +24,7 @@ RELATION = re.compile(r"=|\\(?:lt|gt|geq|leq|neq|approx|in|to)\b")
 PAPERS = {"a4": (210, 297), "a5": (148, 210), "letter": (215.9, 279.4), "legal": (215.9, 355.6)}
 BAND = re.compile(r'<div class="fnb" data-b="(\d+)" data-n="([\d ]+)"></div>')
 NOTE_PAGES = re.compile(r'<section class="fnm">[\s\S]*?</section>')
-WORD_RX = re.compile(r"[^\W_][\w\u0300-\u036f\u0610-\u061a\u064b-\u065f\u0670\u06d6-\u06ed’'.\-]*")
+WORD_RX = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?(?![\d,])|[^\W_][\w\u0300-\u036f\u0610-\u061a\u064b-\u065f\u0670\u06d6-\u06ed’'.\-]*")
 NOTE_KEY = re.compile(r"FN\d+")
 BAND_BLUE, NOTE_BLUE = 254 / 255, 253 / 255
 BAND_GAP = 6.0
@@ -77,6 +77,53 @@ def word_count(src):
     return body_words(NOTE_PAGES.sub(" ", src))
 
 
+HEADING_TAG = re.compile(r"<h([1-3])\b([^>]*)>([\s\S]*?)</h\1>")
+
+
+def section_words(src):
+    found = [match for match in HEADING_TAG.finditer(src) if re.search(r'\sid="(?!contents")[^"]+"', match.group(2))]
+    stop_all = src.find("</body>")
+    stop_all = len(src) if stop_all < 0 else stop_all
+    out = []
+    spans = [(m.start(), src.find("<!--WC-END-->", m.end())) for m in re.finditer("<!--WC-START-->", src)]
+    spans = [(a, b if b >= 0 else len(src)) for a, b in spans]
+    for index, match in enumerate(found):
+        level = int(match.group(1))
+        stop = stop_all
+        for later in found[index + 1:]:
+            if int(later.group(1)) <= level:
+                stop = later.start()
+                break
+        piece = src[match.start():stop].replace("<!--WC-START-->", " ").replace("<!--WC-END-->", " ")
+        title = re.sub(r'<span class="(?:num|pn)"[^>]*>[^<]*</span>', "", match.group(3))
+        title = html.unescape(re.sub(r"<[^>]+>", "", title)).strip()
+        classes = re.search(r'\sclass="([^"]*)"', match.group(2))
+        out.append({
+            "level": level,
+            "title": title,
+            "words": body_words(NOTE_PAGES.sub(" ", piece)),
+            "start": match.start(),
+            "tag_end": match.start() + len(f"<h{level}") + len(match.group(2)),
+            "classes": set(classes.group(1).split()) if classes else set(),
+            "counted": not spans or any(a < match.start() < b for a, b in spans),
+        })
+    return out
+
+
+def mark_section_words(src, cfg):
+    mode = cfg.get("contents-words", "").strip().lower()
+    mode = {"yes": "sections", "on": "sections", "true": "sections"}.get(mode, mode)
+    sections = section_words(src)
+    for item in reversed(sections):
+        if item["level"] > 2:
+            continue
+        flags = item["classes"]
+        wanted = item["counted"] and (mode == "all" or (mode == "sections" and item["level"] == 1))
+        if "words" in flags or (wanted and "nowords" not in flags):
+            src = src[:item["tag_end"]] + f' data-words="{item["words"]}"' + src[item["tag_end"]:]
+    return src
+
+
 def drop_notes(body):
     while (start := body.find('<div class="notes">')) >= 0:
         depth, at = 0, start
@@ -94,11 +141,12 @@ def drop_notes(body):
 
 def body_words(src):
     if "<!--WC-START-->" in src:
-        body = src.split("<!--WC-START-->")[1].split("<!--WC-END-->")[0]
+        body = " ".join(part.split("<!--WC-END-->")[0] for part in src.split("<!--WC-START-->")[1:])
     else:
         body = src.split("<body", 1)[-1]
     body = drop_notes(body)
     for pattern in [
+        r"<!--WC-SKIP-->[\s\S]*?<!--/WC-SKIP-->",
         r'<sup class="fnr"[^>]*>[\s\S]*?</sup>',
         r"<!--cite-->[\s\S]*?<!--/cite-->",
         r"<(table|figure|nav|style|script|svg)\b[\s\S]*?</\1>",
@@ -239,6 +287,7 @@ def prepare(src, cfg, folder, font_css=""):
     count = f"${words:,}$".replace(",", "{,}") if latex else f"{words:,}"
 
     src = src.replace("{{WORDS}}", count)
+    src = mark_section_words(src, cfg)
     src = legacy_code(src, folder)
     if RTL_TEXT.search(src):
         src = RTL_TAGS.sub(lambda match: f'<{match.group(1)} dir="auto"', src)
@@ -329,7 +378,22 @@ SCANNED = {}
 def page_digest(page):
     import hashlib
 
-    return hashlib.sha1(page.read_contents()).hexdigest() + repr(tuple(page.rect))
+    digest = hashlib.sha1(page.read_contents())
+    seen = set()
+    stack = [item[0] for item in page.get_xobjects()]
+    while stack:
+        xref = stack.pop()
+        if xref in seen or xref <= 0:
+            continue
+        seen.add(xref)
+        try:
+            digest.update(page.parent.xref_stream(xref) or b"")
+        except Exception:
+            digest.update(str(xref).encode())
+        found = page.parent.xref_get_key(xref, "Resources/XObject")
+        if found and found[0] == "dict":
+            stack.extend(int(ref) for ref in re.findall(r"(\d+) 0 R", found[1]))
+    return digest.hexdigest() + repr(tuple(page.rect))
 
 
 def page_marks(page):
@@ -893,7 +957,8 @@ def scan_page(page):
     for drawing in page.get_drawings():
         rect = drawing["rect"]
         color = drawing.get("color") or ()
-        if rect.height < 1.5 and rect.width > 20 and len(color) == 3 and all(abs(c - 0.35) < 0.02 for c in color) and rect.y0 > page.rect.height * 0.3:
+        note_rule = abs(rect.width - 0.28 * (page.rect.width - 2 * rect.x0)) < 1.5
+        if note_rule and rect.height < 1.5 and rect.width > 20 and len(color) == 3 and all(abs(c - 0.35) < 0.02 for c in color) and rect.y0 > page.rect.height * 0.3:
             rules.append(rect.y0)
             continue
         if rect.height < page.rect.height * 0.7 and rect.y0 < page.rect.height - 48:
@@ -975,6 +1040,27 @@ def studio_regions(pdf, margin=0):
             if rule is not None and span["y0"] < rule:
                 span["y1"] = min(span["y1"], rule - 2)
         regions[ident] = [span for span in spans if span["y1"] - span["y0"] > 4]
+    by_page = {}
+    for spans in regions.values():
+        for span in spans:
+            by_page.setdefault(span["page"], []).append(span)
+    for number, spans in by_page.items():
+        spans.sort(key=lambda span: span["y0"])
+        for before, after in zip(spans, spans[1:]):
+            edge = after["y0"]
+            if abs(before["y1"] - edge) > 1.5:
+                continue
+            cut = [b for b in boxes[number] if b[0] < edge - 0.5 and b[1] > edge + 0.5 and b[0] >= before["y0"] - 1 and b[1] - b[0] < 30]
+            down = [b for b in cut if edge - b[0] > b[1] - edge]
+            up = [b for b in cut if edge - b[0] <= b[1] - edge]
+            moved = edge
+            if down and not up:
+                moved = min(max(b[1] for b in down) + 1, after["y1"] - 4)
+            elif up and not down:
+                moved = max(min(b[0] for b in up) - 1, before["y0"] + 4)
+            if moved != edge:
+                before["y1"] = moved
+                after["y0"] = moved
     return sizes, regions
 
 
@@ -1006,6 +1092,9 @@ def studio_build(essay, source, output):
         "front": compiler.front,
         "title": title,
         "labels": {f"{kind}:{ident}": value[0] for (kind, ident), value in compiler.registry.items()},
+        "refTitles": dict(getattr(compiler, "ref_titles", {})),
+        "unnamed": list(getattr(compiler, "unnamed", [])),
+        "sectionWords": [[item["level"], item["title"], item["words"], item["counted"]] for item in section_words(page)],
         "cites": dict(getattr(compiler, "cite_map", {})),
         "sources": source_labels(compiler),
         "settings": {
@@ -1014,7 +1103,7 @@ def studio_build(essay, source, output):
                 "font", "font-size", "paper", "margins", "accent", "cover", "contents",
                 "line-spacing", "paragraph-indent", "paragraph-spacing", "justify",
                 "heading-style", "heading-size", "heading-color", "heading-align",
-                "heading-case", "heading-font", "h2-size", "h3-size", "heading-numbers",
+                "heading-case", "heading-font", "h2-size", "h3-size", "heading-numbers", "section-breaks", "citations", "contents-words",
             )
         },
         "fontCss": font_css,

@@ -237,3 +237,35 @@
 .tpl-card {
   width: min(440px, calc(100vw - 48px));
 }
+
+#gallery .g-search {
+  margin-left: auto;
+  width: min(280px, 40vw);
+  height: 38px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font: 500 14px/1 inherit;
+  outline: none;
+}
+
+#gallery .g-search:focus {
+  border-color: rgb(var(--accent-rgb) / 0.6);
+  box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / 0.14);
+}
+
+#gallery .g-section.g-flash .g-group {
+  color: var(--deep);
+  text-shadow: 0 0 0.01px currentColor;
+}
+
+#gallery .g-section.g-flash .g-grid {
+  animation: g-flash 1.4s ease;
+}
+
+@keyframes g-flash {
+  0%, 100% { box-shadow: 0 0 0 0 rgb(var(--accent-rgb) / 0); border-radius: 16px; }
+  30% { box-shadow: 0 0 0 6px rgb(var(--accent-rgb) / 0.18); border-radius: 16px; }
+}

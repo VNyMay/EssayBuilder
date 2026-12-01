@@ -107,9 +107,33 @@ html.flow-mode #scroll {
   text-align: left;
 }
 
-.fpick.size span {
-  width: 22px;
+.fpick.size {
+  width: auto;
+  min-height: 0;
+  padding: 0;
+  gap: 0;
+  border-color: transparent;
+  border-radius: 8px;
+  box-shadow: none;
+}
+
+.fpick.size:hover,
+.fpick.size:focus-within,
+.fpick.size.open {
+  border-color: var(--line-strong);
+  background: transparent;
+}
+
+.fpick.size .numbox-in {
+  width: 34px;
+  flex: none;
+  padding: 0 0 0 6px;
   text-align: center;
+  font: 500 13.5px/1 inherit;
+}
+
+.fpick.size .numbox-arrow {
+  width: 20px;
 }
 
 .fpick svg {
@@ -152,6 +176,24 @@ html.flow-mode #scroll {
 
 .frow.on {
   color: var(--deep);
+}
+
+.frow-check {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border: 1.5px solid var(--line-strong);
+  border-radius: 5px;
+  color: transparent;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.frow.checked .frow-check {
+  border-color: rgb(var(--accent-rgb));
+  background: rgb(var(--accent-rgb));
+  color: #fff;
 }
 
 .frow.st-h1 span {
@@ -211,7 +253,11 @@ html.flow-mode #scroll {
 }
 
 .fslash {
-  width: 300px;
+  width: 340px;
+}
+
+.fslash .frow-hint {
+  max-width: 108px;
 }
 
 .swatches {
@@ -553,18 +599,19 @@ textarea.fpop-input {
 }
 
 .flow-doc .fchip {
-  display: inline-block;
+  display: inline;
+  white-space: nowrap;
   cursor: pointer;
-  border-radius: 4px;
+  border-radius: 3px;
   transition: background-color 120ms ease, box-shadow 120ms ease;
 }
 
 .flow-doc .fchip.ref,
 .flow-doc .fchip.cite {
   color: inherit;
-  background: rgb(var(--accent-rgb) / 0.08);
-  box-shadow: inset 0 -1px 0 rgb(var(--accent-rgb) / 0.4);
-  padding: 0 2px;
+  background: none;
+  box-shadow: inset 0 -1.5px 0 rgb(var(--accent-rgb) / 0.45);
+  padding: 0;
   font: inherit;
 }
 
@@ -697,10 +744,11 @@ textarea.fpop-input {
 
 .fb-bar {
   position: absolute;
-  top: -15px;
-  right: 8px;
+  top: 0;
+  left: calc(100% + 12px);
   z-index: 3;
   display: flex;
+  flex-direction: column;
   align-items: center;
   gap: 2px;
   padding: 3px;
@@ -710,9 +758,20 @@ textarea.fpop-input {
   box-shadow: 0 0 0 1px var(--edge), 0 6px 16px -6px rgb(var(--shadow) / 0.45);
   font: 500 12.5px/1 system-ui, sans-serif;
   opacity: 0;
-  translate: 0 4px;
+  translate: -4px 0;
   pointer-events: none;
   transition: opacity 140ms ease, translate 160ms ease;
+}
+
+.fb-bar .fb-name {
+  display: none;
+}
+
+.fb-bar::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 -14px;
+  width: 14px;
 }
 
 .fb:hover .fb-bar,
@@ -920,11 +979,11 @@ html.flow-mode #outline {
 }
 
 html.flow-mode:has(#outline:not([hidden])) #flow {
-  padding-left: 250px;
+  padding-left: calc(250px * var(--ui));
 }
 
 html.flow-mode:has(#panel:not([hidden])) #flow {
-  padding-right: 350px;
+  padding-right: calc(350px * var(--ui));
 }
 
 #flow {
@@ -938,6 +997,15 @@ html.flow-mode:has(#panel:not([hidden])) #flow {
   width: 100% !important;
   margin: 10px 0 4px;
   cursor: auto;
+}
+
+.fb > .sheet.below {
+  position: relative !important;
+  top: auto !important;
+  left: auto !important;
+  width: 100% !important;
+  margin: 10px 0 14px;
+  z-index: 2;
 }
 
 .fb.sheeting > .fb-view {
@@ -1164,12 +1232,21 @@ html.flow-mode:has(#panel:not([hidden])) #flow {
   flex: none;
   font: 500 11px/1 system-ui, sans-serif;
   color: var(--muted);
-  opacity: 0;
-  transition: opacity 120ms ease;
+  font-variant-numeric: tabular-nums;
 }
 
-#outline:hover .flow-outline .ol-words {
-  opacity: 1;
+.flow-outline .ol-words.guess {
+  opacity: 0.55;
+}
+
+#outline .ol-total {
+  display: flex;
+  justify-content: space-between;
+  margin: 6px 6px 2px;
+  padding: 8px 8px 2px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font: 600 11.5px/1.3 system-ui, sans-serif;
 }
 
 .flow-outline .ol.now {
@@ -1187,6 +1264,10 @@ html.flow-mode:has(#panel:not([hidden])) #flow {
 
 .flow-outline .drop-above {
   box-shadow: inset 0 2px 0 var(--green);
+}
+
+.flow-outline .drop-below {
+  box-shadow: inset 0 -2px 0 var(--green);
 }
 
 .flow-outline .ol-tail {
@@ -1263,8 +1344,8 @@ html.focus-mode #focusExit {
 }
 
 .keys-card {
-  width: min(1040px, calc(100vw - 48px));
-  max-height: calc(100vh - 80px);
+  width: min(1040px, calc(100vw / var(--ui) - 48px));
+  max-height: calc(100vh / var(--ui) - 64px);
   overflow: auto;
   padding: 22px 26px 26px;
   border-radius: 18px;
@@ -1965,7 +2046,6 @@ html.focus-mode .flow-doc > .page-start::after {
 }
 
 @container fbar (max-width: 1060px) {
-  .fpick.font,
   .fbtn[data-cmd='strike'],
   .fbtn[data-cmd='superscript'],
   .fbtn[data-cmd='subscript'],
@@ -1974,12 +2054,12 @@ html.focus-mode .flow-doc > .page-start::after {
   }
 }
 
-@container fbar (max-width: 880px) {
-  .fbtn.al:not(.on),
-  .fbtn[data-cmd='highlight'],
-  .fpick.size {
-    display: none;
-  }
+#fbar.t1 .fbtn.quick,
+#fbar.t2 .fpick.font,
+#fbar.t3 .fbtn.al:not(.on),
+#fbar.t3 .fbtn[data-cmd='highlight'],
+#fbar.t3 .fpick.size {
+  display: none;
 }
 
 .flow-doc .fchip.fnum {
@@ -2251,4 +2331,33 @@ html.focus-mode .pg-band {
   width: 26px;
   height: 26px;
   border-radius: 7px;
+}
+
+.numbox input.numbox-in,
+.field .numbox input.numbox-in {
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+#statusPill.ducked,
+#dock.ducked {
+  opacity: 0.12;
+  pointer-events: none;
+  transition: opacity 160ms ease;
+}
+
+#statusPill,
+#dock {
+  transition: opacity 220ms ease, background 0.14s ease, box-shadow 0.14s ease, transform 0.14s ease, color 0.14s ease;
+}
+
+::highlight(flow-pick) {
+  background-color: rgb(var(--accent-rgb) / 0.24);
+}
+
+.flow-doc.ProseMirror .fchip[contenteditable='false'] {
+  white-space: nowrap;
 }

@@ -45,7 +45,7 @@ SETTINGS = {
     "cover-box", "category", "cover-image", "cover-logo", "cover-color", "cover-text", "cover-align", "math-input", "citations", "sources", "embed-project",
     "notes", "header", "footer", "header-on-first", "footer-on-first", "page-number-format", "watermark",
     "heading-color", "heading-align", "heading-case", "h2-size", "h3-size",
-    "contents-title", "contents-depth", "contents-numbers", "contents-dots",
+    "contents-title", "contents-depth", "contents-numbers", "contents-dots", "contents-words",
 }
 # A look is a bundle of settings. Anything the essay sets itself wins over the look.
 LOOKS = {
@@ -178,6 +178,7 @@ class Compiler(*KITS):
         self.role = "body"
         self.numbered_h1 = False
         self.wc_started = self.wc_ended = self.manual_wc = False
+        self.wc_paused = False
         self.cover_lines = []
         self.cover_boxes = []
         self.notes_reset()
@@ -497,11 +498,14 @@ class Compiler(*KITS):
         self.ids.add(ident)
         return ident
 
-    def register(self, kind, ident, label, anchor, line):
+    def register(self, kind, ident, label, anchor, line, title=""):
         if ident:
             if (kind, ident) in self.registry:
                 self.report.error(line.where, f"the id '{ident}' is used twice for {kind}")
             self.registry[(kind, ident)] = (label, anchor)
+            if title:
+                self.ref_titles = getattr(self, "ref_titles", {})
+                self.ref_titles[f"{kind}:{ident}"] = str(title)
 
     def sub_html(self, lines, line):
         saved, self.out = self.out, []
@@ -543,13 +547,11 @@ class Compiler(*KITS):
         question = render_inline(self.cfg.get("title") or self.cfg.get("question", ""), self) or hint("Title of your essay")
         both = self.cfg.get("title", "").strip() and self.cfg.get("question", "").strip()
         asked_line = f'<p class="cv-subtitle">{render_inline(self.cfg["question"], self)}</p>' if both else ""
-        extra = "".join(f"{render_inline(text, self)}<br>" for text in self.cover_lines)
-        if style == "classic":
-            extra = "".join(
-                f"{render_inline(text, self)}<br>"
-                for text in self.cover_lines
-                if not re.search(r"\b(candidate|name|school|author)\b", text, re.I)
-            )
+        lines = list(self.cover_lines)
+        session = self.cfg.get("session", "").strip()
+        if session:
+            lines = [f"Session: {session}"] + [text for text in lines if not re.match(r"(?i)^\s*session\s*:", text)]
+        extra = "".join(f"{render_inline(text, self)}<br>" for text in lines)
         count = self.cfg["word-count"].lower()
         if count in {"off", "no", "none", "false"}:
             foot = extra.removesuffix("<br>")
@@ -798,13 +800,22 @@ class Compiler(*KITS):
             role = "end" if low.startswith(END_WORDS) else "front" if low in FRONT_WORDS else "body"
             self.flush_notes(role == "end", line)
             self.close_section()
+            skip = "nocount" in flags
             if role == "end" and self.wc_started and not self.wc_ended and not self.manual_wc:
-                self.emit("<!--WC-END-->")
+                if not self.wc_paused:
+                    self.emit("<!--WC-END-->")
                 self.wc_ended = True
-            first_body = role == "body" and not self.wc_started and not self.manual_wc
+            first_body = role == "body" and not self.wc_started and not self.manual_wc and not skip
             if first_body:
                 self.emit("<!--WC-START-->")
                 self.wc_started = True
+            elif role == "body" and not self.manual_wc and self.wc_started and not self.wc_ended:
+                if skip and not self.wc_paused:
+                    self.emit("<!--WC-END-->")
+                    self.wc_paused = True
+                elif not skip and self.wc_paused:
+                    self.emit("<!--WC-START-->")
+                    self.wc_paused = False
             flow = "" if first_body or self.cfg["section-breaks"].lower() not in {"no", "off", "false"} else " flow"
             if self.implicit_front and role == "body":
                 flow = " flow"
@@ -844,12 +855,15 @@ class Compiler(*KITS):
                 self.emit('<div class="pb"></div>')
             look = style_css(" ".join(f'{key}="{value}"' for key, value in attrs.items() if key in STYLE_KEYS and key != "id"), self, line.where)
             look = f' style="{look}"' if look else ""
-            self.emit(f"<h3{look}>{self.inline(text, line)}</h3>")
+            sub = self.unique(attrs.get("id") or f"sub-{slug(title)}")
+            self.emit(f'<h3 id="{sub}"{look}>{self.inline(text, line)}</h3>')
             return
 
         ident = self.unique(attrs.get("id") or slug(title))
         label = f"Section {number}" if number else title
         self.registry[("sec", ident)] = (label, ident)
+        self.ref_titles = getattr(self, "ref_titles", {})
+        self.ref_titles[f"sec:{ident}"] = title
         body = self.inline(text, line)
         lead = re.match(r'<span style="([^"]*)">', body)
         size = re.search(r"font-size:\s*([^;]+)", lead.group(1)) if lead else None
@@ -857,7 +871,8 @@ class Compiler(*KITS):
         num = f'<span class="num"{sized}>{number}</span>' if number else ""
         look = style_css(" ".join(f'{key}="{value}"' for key, value in attrs.items() if key in STYLE_KEYS and key != "id"), self, line.where)
         look = f' style="{look}"' if look else ""
-        hidden = ' class="notoc"' if "notoc" in flags else ""
+        marks = [flag for flag in ("notoc", "words", "nowords", "nocount") if flag in flags]
+        hidden = f' class="{" ".join(marks)}"' if marks else ""
         self.emit(f'<h{level} id="{ident}"{hidden}{look}>{num}{body}</h{level}>')
 
     def do_para(self, block):
@@ -1106,7 +1121,7 @@ class Compiler(*KITS):
             self.counters[key] += 1
             n = self.counters[key]
             anchor = f"{key}-{ident or 'n' + str(n)}"
-            self.register(key, ident, f"{word} {n}", anchor, line)
+            self.register(key, ident, f"{word} {n}", anchor, line, title)
             heading = f"{word} {n}"
             label = f'<b class="lab">{heading}</b>' + (f' <span class="ttl">({self.inline(title, line)})</span>' if title else "") + ". "
         if inner.startswith("<p>"):
@@ -1147,7 +1162,8 @@ class Compiler(*KITS):
         if extra:
             style.append(style_css(extra, self, line.where))
         opts.finish(TEXT_KEYS)
-        self.emit(f'<div class="txt" style="{";".join(part for part in style if part)}">{self.sub_html(rest, line)}</div>')
+        html = f'<div class="txt" style="{";".join(part for part in style if part)}">{self.sub_html(rest, line)}</div>'
+        self.emit(html if self.seen_heading else f"<!--WC-SKIP-->{html}<!--/WC-SKIP-->")
 
     def dir_eq_pair(self, args, body, line):
         self.ensure_section(line)
@@ -1187,7 +1203,10 @@ class Compiler(*KITS):
         anchor = f"{kind}-{ident or 'n' + str(n)}"
         label = f"{LABELS[kind]} {self.appendix}{n}"
         if ident:
-            self.register(kind, ident, label, anchor, line)
+            self.register(kind, ident, label, anchor, line, text or "")
+        elif kind in {"fig", "tbl"} and getattr(line, "file", None) == self.path:
+            self.unnamed = getattr(self, "unnamed", [])
+            self.unnamed.append({"kind": kind, "label": label, "caption": plain(str(text or "")), "line": line.no})
         if text:
             cap = self.inline(text, line)
             if kind in self.lists:
@@ -1350,6 +1369,11 @@ class Compiler(*KITS):
 
         header_on = opts.flag("header", True)
         head_rows = max(1, int(opts.number("header-rows", 1))) if header_on else 0
+        while header_on and head_rows < len(rows) - 1:
+            reach = max([r + span for (r, _), (span, _) in sizes.items() if r < head_rows] or [0])
+            if reach <= head_rows:
+                break
+            head_rows = reach
         digits = decimals_map(opts.get("decimals"), rows[0], self.report, where)
         thousands = opts.flag("thousands")
         sci = decimals_map(opts.get("sci"), rows[0], self.report, where)
@@ -2062,7 +2086,8 @@ class Compiler(*KITS):
                 self.bases.append(folder)
             else:
                 self.report.warn(self.path.name, f"assets folder not found: {assets}")
-        if not self.cfg.get("title") and not self.cfg.get("question"):
+        self.lead = lead_title(lines)
+        if not self.cfg.get("title") and not self.cfg.get("question") and not self.lead:
             self.report.warn(self.path.name, "no title: add 'title:' to the settings at the top")
 
         self.load_source_file()
@@ -2071,7 +2096,7 @@ class Compiler(*KITS):
         self.emit_top(self.parse_blocks(lines))
         self.flush_notes(True, self.last_line)
         self.close_section()
-        if self.wc_started and not self.wc_ended and not self.manual_wc:
+        if self.wc_started and not self.wc_ended and not self.manual_wc and not self.wc_paused:
             self.emit("<!--WC-END-->")
         self.emit(self.notes_pages())
 
@@ -2082,7 +2107,10 @@ class Compiler(*KITS):
             if kind in {"fig", "tbl"} and (kind, ident) not in self.cited:
                 self.report.warn(self.path.name, f"{label} (id '{ident}') is never mentioned in the text; refer to it with @{kind}:{ident}")
 
-        title = plain(self.cfg.get("title") or self.cfg.get("question") or self.path.stem)
+        named = self.cfg.get("title") or self.cfg.get("question")
+        if self.lead and (not named or plain(named).lower() in GENERIC_TITLES) and not PLACEHOLDER_TITLE.search(self.lead):
+            named = self.lead
+        title = plain(named or self.lead or self.path.stem)
         head = (
             f'<head><meta charset="utf-8"><title>{escape(title)}</title>'
             f'<meta name="font" content="{attr(self.cfg["font"])}">'
@@ -2090,6 +2118,61 @@ class Compiler(*KITS):
             f'<meta name="numbers" content="{attr(self.cfg["numbers"].lower())}"></head>'
         )
         return head, text, title
+
+
+GENERIC_TITLES = {
+    "arabic writing task",
+    "business management ia",
+    "cas project",
+    "cas reflection",
+    "computer science ia",
+    "digital society ia",
+    "english essay",
+    "english individual oral",
+    "essay",
+    "extended essay",
+    "french writing task",
+    "lab report",
+    "maths exploration",
+    "report",
+    "science ia",
+    "title of your extended essay",
+    "title of your historical investigation",
+    "title of your report",
+    "tok essay",
+    "tok exhibition",
+    "untitled essay",
+}
+PLACEHOLDER_TITLE = re.compile(r"\b(copy your|your|here|titre de votre)\b|^title of the\b", re.I)
+
+
+def lead_title(lines):
+    at = 0
+    while at < len(lines) and not lines[at].text.strip():
+        at += 1
+    if at >= len(lines) or not re.match(r"^:::\s*text\s*$", lines[at].text.strip()):
+        return ""
+    opts, body, dashed = {}, [], False
+    for line in lines[at + 1:]:
+        text = line.text.strip()
+        if text == ":::":
+            break
+        if not dashed and text == "---":
+            dashed = True
+        elif not dashed and ":" in text:
+            key, _, value = text.partition(":")
+            opts[key.strip().lower()] = value.strip().lower()
+        elif dashed and text:
+            body.append(text)
+    else:
+        return ""
+    try:
+        big = float(opts.get("size", "0") or 0) >= 14
+    except ValueError:
+        big = False
+    if not body or not (big or "bold" in opts.get("style", "")):
+        return ""
+    return body[0][:160]
 
 
 def compile_text(path, source_text=None, studio=False):

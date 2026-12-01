@@ -24,13 +24,14 @@
 <link rel="stylesheet" href="check.css">
 <link rel="stylesheet" href="rows.css">
 <link rel="stylesheet" href="shell.css">
+<link rel="stylesheet" href="statusbar.css">
 </head>
 <body>
 <header id="bar">
   <button id="outlineBtn" class="round" title="Outline"></button>
-  <button id="searchBtn" class="round" title="Search (Ctrl+K)"></button>
+  <button id="searchBtn" class="round" title="Search actions (Ctrl+Shift+K)" aria-label="Search actions"></button>
   <button id="homeBtn" class="brand" title="All essays"><span class="home-arrow"></span><img class="logo" src="logo.svg" alt=""><span class="word"><b>Essay</b> <i>Builder</i></span></button>
-  <input id="title" type="text" spellcheck="false" title="Title">
+  <input id="title" type="text" spellcheck="false" title="Title"><span id="fileTag" hidden></span>
   <div class="right">
     <span id="status"></span>
     <button id="issues" class="pill soft" title="Issues" hidden></button>
@@ -53,6 +54,7 @@
   <i data-edge="n"></i><i data-edge="ne"></i><i data-edge="nw"></i>
 </div>
 <main id="scroll"><div id="pages"></div></main>
+<div id="statusbar" aria-hidden="true"></div>
 <div id="dock">
   <button id="insertBtn" class="pill solid" title="Insert"></button>
   <button id="pageBtn" class="round" title="New page (Ctrl+Shift+Enter)"></button>

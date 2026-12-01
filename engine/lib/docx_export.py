@@ -580,6 +580,10 @@ class Writer:
     def heading_plan(self, root):
         expected, first, second = [], 0, 0
         ok = True
+        exact = list(self.result.get("sectionWords") or [])
+        cursor = 0
+        mode = self.cfg.get("contents-words", "").strip().lower()
+        mode = {"yes": "sections", "on": "sections", "true": "sections"}.get(mode, mode)
         for el in root.iter("h1", "h2"):
             if el.get("id") == "contents":
                 continue
@@ -594,7 +598,17 @@ class Writer:
                     second += 1
                     ok = ok and text == f"{first}.{second}"
             title = re.sub(r"\s+", " ", "".join(self.plain_text(el))).strip()
-            if "notoc" not in classes(el):
+            flags = set(classes(el))
+            wanted = "words" in flags or ((mode == "all" or (mode == "sections" and level == 1)) and "nowords" not in flags)
+            bare = re.sub(r"^\d+(?:\.\d+)*\s+", "", title) if text else title
+            for k in range(cursor, len(exact)):
+                if exact[k][0] == level and " ".join(str(exact[k][1]).split()).lower() == " ".join(bare.split()).lower():
+                    cursor = k + 1
+                    if wanted and (len(exact[k]) < 4 or exact[k][3] or "words" in flags):
+                        count = int(exact[k][2])
+                        title = f"{title} ({count:,} {'word' if count == 1 else 'words'})"
+                    break
+            if "notoc" not in flags:
                 expected.append((level, title, self.mark_in(el)))
         self.use_numbering = ok and self.cfg.get("heading-numbers", "yes").strip().lower() not in OFF
         self.toc_entries = expected
@@ -2708,8 +2722,8 @@ class Writer:
             if "lo-title" in classes(child):
                 title = child
             elif local(child) == "nav" and title is not None:
-                paragraph = self.para(keep_next=True, before=22 * z, after=6 * z, jc="left")
-                self.inline(title, paragraph, self.fmt(bold=True, size=14 * z))
+                paragraph = self.para(style="TOCHeading", keep_next=True, before=22 * z)
+                self.inline(title, paragraph, self.fmt(), numbers=False)
                 self.finish(paragraph)
                 kind = "Table" if "Table" in "".join(title.itertext()) else "Figure"
                 rows = []

@@ -99,13 +99,18 @@ function updatePill(kind) {
   const words = Number(S.words) || 0;
   const picked = typeof flowSelectedWords === 'function' ? flowSelectedWords() : 0;
   let wordPart = '';
-  if (picked) wordPart = `${picked.toLocaleString()} of ${words.toLocaleString()} words`;
+  if (S.words === null && !picked) wordPart = '';
+  else if (picked) wordPart = `${picked.toLocaleString()} of ${words.toLocaleString()} words`;
   else if (limit) wordPart = `${words.toLocaleString()} / ${limit.toLocaleString()} words`;
   else if (words) wordPart = `${words.toLocaleString()} ${words === 1 ? 'word' : 'words'}`;
   if (wordPart) parts.push(wordPart);
   if (S.pages && S.pages.length) parts.push(`${S.pages.length} ${S.pages.length === 1 ? 'page' : 'pages'}`);
-  pill.className = state;
-  pill.innerHTML = parts.map((part, index) => `<span class="${index === 0 ? 'state' : ''}">${part}</span>`).join('');
+  const html = parts.map((part, index) => `<span class="${index === 0 ? 'state' : ''}">${part}</span>`).join('');
+  const sign = `${state}|${limit}|${picked}|${html}`;
+  if (pill.paintSign === sign && pill.childElementCount) return;
+  pill.paintSign = sign;
+  pill.className = `${state}${pill.classList.contains('ducked') ? ' ducked' : ''}`;
+  pill.innerHTML = html;
   const segments = [...pill.children];
   const wordsPart = wordPart ? segments[1] : null;
   if (wordsPart && limit && !picked) {
@@ -194,6 +199,10 @@ function commitHistory() {
 }
 
 let saveTimer = null;
+
+function saveStamp() {
+  return Math.round((performance.timeOrigin + performance.now()) * 10) / 10;
+}
 let savedSource = null;
 
 function saveSoon() {
@@ -207,7 +216,7 @@ async function saveNow() {
   if (!S.name || S.source === savedSource) return;
   const text = S.source;
   try {
-    const answer = await api('/api/save', { source: text, keep: keepVersions() });
+    const answer = await api('/api/save', { source: text, keep: keepVersions(), stamp: saveStamp(), path: S.path });
     if (answer && answer.conflict) {
       if (typeof conflictAsk === 'function') conflictAsk();
       return;
@@ -220,7 +229,7 @@ async function saveNow() {
 
 function saveOnLeave() {
   if (!S.name || S.source === savedSource) return;
-  navigator.sendBeacon('/api/save', new Blob([JSON.stringify({ source: S.source, leaving: true })], { type: 'application/json' }));
+  navigator.sendBeacon('/api/save', new Blob([JSON.stringify({ source: S.source, leaving: true, stamp: saveStamp(), path: S.path })], { type: 'application/json' }));
 }
 
 function schedule(delay = 700) {
@@ -250,13 +259,15 @@ async function run() {
   commitHistory();
   S.building = true;
   const sent = S.source;
+  const sentPath = S.path;
   let result;
   try {
-    result = await api('/api/render', { source: sent, have: S.fontStamp || '', dpi: wantedDpi() });
+    result = await api('/api/render', { source: sent, have: S.fontStamp || '', dpi: wantedDpi(), stamp: saveStamp(), path: sentPath });
   } catch (error) {
     result = { fatal: String(error) };
   }
   S.building = false;
+  if (S.path !== sentPath || (result && result.stale)) return;
   if (S.source !== sent) {
     schedule(250);
     return;
@@ -329,6 +340,10 @@ async function applyResult(result, sent) {
   const start = S.pendingStart != null ? S.pendingStart : S.sel ? S.sel.start : null;
   S.pendingStart = null;
   S.labels = result.labels || {};
+  S.refTitles = result.refTitles || {};
+  S.unnamed = result.unnamed || [];
+  if (result.sectionWords) S.sectionWords = result.sectionWords;
+  if (typeof FLOW !== 'undefined' && FLOW.outlineSoon) FLOW.outlineSoon();
   S.cites = result.cites || {};
   S.sources = result.sources || {};
   S.pages = result.pages;
@@ -340,6 +355,7 @@ async function applyResult(result, sent) {
   S.settings = result.settings;
   S.words = result.words || 0;
   S.title = result.title;
+  peekSave(S.path, { labels: S.labels, refTitles: S.refTitles, unnamed: S.unnamed, cites: S.cites, words: S.words, sectionWords: S.sectionWords });
   normalizeRanges();
   S.sel = start === null ? null : S.ranges.find((range) => range.start === start) || null;
   if (S.edit && !S.edit.cover) {
@@ -656,7 +672,7 @@ function paintMultiBar() {
     fontPicker('', (value) => styleBlocks('font', value), { empty: 'Font' }),
     h('button', { type: 'button', class: 'pill ghost small', title: 'Smaller (Ctrl+Shift+<)', text: 'A−', onclick: () => styleBlocks('size', step(-1)) }),
     h('button', { type: 'button', class: 'pill ghost small', title: 'Bigger (Ctrl+Shift+>)', text: 'A+', onclick: () => styleBlocks('size', step(1)) }),
-    dropdown({ choices: SIZE_LIST.map((size) => ({ value: size, label: `${size} pt` })), value: '', label: 'Size', onPick: (value) => styleBlocks('size', value) }),
+    numberBox({ className: 'multi-size', choices: SIZE_LIST.map((size) => ({ value: size, label: `${size} pt` })), empty: 'Size', min: 4, max: 200, base: () => parseFloat(S.settings['font-size']) || 11, onPick: (value) => value && styleBlocks('size', value) }),
     h('button', { type: 'button', class: 'pill small danger-pill', html: `${icon('trash', 14)}<span>Delete</span>`, onclick: deleteBlocks }),
     h('button', { type: 'button', class: 'round', title: 'Clear selection (Esc)', html: icon('close', 15), onclick: clearMulti }),
   );
@@ -1812,7 +1828,7 @@ const SETTING_FIELDS = [
   { key: 'title', label: 'Title', spec: 't' },
   { key: 'subject', label: 'Subject', spec: 't' },
   { key: 'font', label: 'Font', spec: 'font' },
-  { key: 'font-size', label: 'Font size', spec: ['10', '10.5', '11', '11.5', '12', '13', '14'] },
+  { key: 'font-size', label: 'Font size', num: ['10', '10.5', '11', '11.5', '12', '13', '14', '16', '18'], min: 6, max: 40, empty: '11' },
   { key: 'paper', label: 'Paper', spec: ['A4', 'Letter', 'A5', 'Legal'] },
   { key: 'margins', label: 'Margins (mm)', spec: 't' },
   { key: 'accent', label: 'Accent', spec: 'c' },
@@ -1821,7 +1837,7 @@ const SETTING_FIELDS = [
   { group: 'Headings' },
   { key: 'heading-font', label: 'Font', spec: 'font' },
   { key: 'heading-style', label: 'Style', spec: [{ value: '', label: 'Line under' }, { value: 'underline', label: 'Underlined' }, { value: 'plain', label: 'Plain' }, { value: 'accent', label: 'Accent colour' }] },
-  { key: 'heading-size', label: 'Size', spec: [{ value: '', label: 'Automatic' }, ...['13', '14', '15', '16', '17', '18', '20', '22', '24'].map((v) => ({ value: v, label: `${v} pt` }))] },
+  { key: 'heading-size', label: 'Size', num: [{ value: '', label: 'Automatic' }, ...['13', '14', '15', '16', '17', '18', '20', '22', '24'].map((v) => ({ value: v, label: `${v} pt` }))], min: 6, max: 72, empty: 'Automatic' },
   { key: 'heading-color', label: 'Colour', spec: 'c' },
   { key: 'heading-align', label: 'Align', spec: [{ value: '', label: 'Left' }, { value: 'center', label: 'Centre' }, { value: 'right', label: 'Right' }] },
   { key: 'heading-case', label: 'Capitals', spec: [{ value: '', label: 'Normal' }, { value: 'upper', label: 'ALL CAPS' }] },
@@ -1833,6 +1849,7 @@ const SETTING_FIELDS = [
   { key: 'contents-depth', label: 'Depth', spec: [{ value: '', label: 'Sections + sub-sections' }, { value: '1', label: 'Sections only' }] },
   { key: 'contents-numbers', label: 'Numbers', spec: 'y' },
   { key: 'contents-dots', label: 'Dot leaders', spec: 'y' },
+  { key: 'contents-words', label: 'Word counts', spec: [{ value: '', label: 'Off' }, { value: 'sections', label: 'Sections' }, { value: 'all', label: 'Sections + sub-sections' }] },
   { key: 'list-of-figures', label: 'List of figures', spec: 'y', off: true },
   { key: 'list-of-tables', label: 'List of tables', spec: 'y', off: true },
   { group: 'References' },
@@ -1964,10 +1981,12 @@ function openSettings() {
       body.append(h('div', { class: 'panel-group', text: item.group }));
       return;
     }
-    const current = headerValue(item.key);
+    const current = headerValue(item.key) || (item.key === 'citations' ? 'apa' : '');
     const row = { value: item.spec === 'y' ? (item.off ? (/^(yes|on|true)$/i.test(current) ? 'yes' : 'no') : /^(no|off|false)$/i.test(current) ? 'no' : 'yes') : current };
     let field;
-    if (item.spec === 'c') {
+    if (item.num) {
+      field = h('div', { class: 'field' }, numberBox({ value: current, choices: item.num, min: item.min, max: item.max, empty: item.empty, base: () => parseFloat(current) || 11, onPick: (value) => setHeader(item.key, value) }));
+    } else if (item.spec === 'c') {
       field = h('div', { class: 'field' }, colourButton(/^#[0-9a-f]{6}$/i.test(current) ? current : '', (value) => setHeader(item.key, value), item.key !== 'accent'));
     } else if (item.spec === 'font') {
       field = h('div', { class: 'field' }, fontPicker(current, (value) => setHeader(item.key, value), { empty: item.key === 'font' ? 'Cambria (default)' : 'Same as text' }));
@@ -1984,7 +2003,7 @@ function openSettings() {
     keepVersions(),
     (value) => {
       localStorage.setItem('studio.keep', String(value));
-      api('/api/save', { source: S.source, keep: value });
+      api('/api/save', { source: S.source, keep: value, path: S.path });
     },
   ), h('span')));
   root.append(
@@ -2032,6 +2051,14 @@ function closeSettings() {
 function syncTitle() {
   const input = $('#title');
   if (document.activeElement !== input) input.value = headerValue('title');
+  const tag = $('#fileTag');
+  if (!tag) return;
+  const name = String(S.name || '');
+  const dated = name.match(/\((\d{1,2} \w+ \d{4}) (\d+)\.(\d+)\)(?: \d+)?\.txt$/);
+  const copy = / copy( \d+)?\.txt$/i.test(name);
+  tag.hidden = !(dated || copy);
+  tag.textContent = dated ? `Copy from ${dated[1]}, ${dated[2]}:${dated[3]}` : 'Copy';
+  tag.title = name.replace(/\.txt$/i, '');
 }
 
 function undo(step) {
@@ -2110,6 +2137,7 @@ function bindTips() {
   const tip = $('#tip');
   let timer = null;
   let holder = null;
+  let quiet = 0;
   const hide = () => {
     clearTimeout(timer);
     tip.hidden = true;
@@ -2121,11 +2149,13 @@ function bindTips() {
     hide();
     if (node.hasAttribute('title')) {
       node.dataset.tip = node.getAttribute('title');
+      if (!node.hasAttribute('aria-label') && !node.textContent.trim()) node.setAttribute('aria-label', node.dataset.tip);
       node.removeAttribute('title');
     }
     if (!node.dataset.tip) return;
     holder = node;
     timer = setTimeout(() => {
+      if (!node.isConnected || Date.now() < quiet) return;
       tip.textContent = node.dataset.tip;
       tip.hidden = false;
       const rect = node.getBoundingClientRect();
@@ -2139,7 +2169,14 @@ function bindTips() {
   document.addEventListener('mouseout', (event) => {
     if (holder && !holder.contains(event.relatedTarget)) hide();
   });
-  document.addEventListener('mousedown', hide);
+  document.addEventListener('mousedown', () => {
+    quiet = Date.now() + 1500;
+    hide();
+  });
+  document.addEventListener('keydown', hide, true);
+  document.addEventListener('focusin', (event) => {
+    if (event.target.matches && event.target.matches('input, textarea, [contenteditable]')) hide();
+  });
   document.addEventListener('scroll', hide, true);
 }
 
@@ -2265,6 +2302,11 @@ async function exportAs(kind) {
   const base = String(S.title || S.name || 'Essay').replace(/\.txt$/i, '').replace(/[\\/:*?"<>|]+/g, '').trim() || 'Essay';
   let handle = null;
   let target = null;
+  const blocking = !S.dirty && S.issues.filter((item) => item.level === 'error').length;
+  if (blocking) {
+    toast(`Fix ${blocking === 1 ? 'this problem' : `these ${blocking} problems`} first, then export again.`, true, [{ label: 'Show me', run: () => (typeof checkOpen === 'function' ? checkOpen() : openIssues()) }]);
+    return;
+  }
   const native = nativeApi();
   if (native && native.choose_save) {
     const where = await api('/api/export_target', { kind: format.ext }).catch(() => ({}));
@@ -2360,25 +2402,47 @@ function buildPalette() {
   const palette = $('#palette');
   const base = ['Text', 'Media', 'Data', 'Science', 'Diagrams'];
   const extra = [...new Set(TEMPLATES.map((template) => template.group))].filter((name) => ![...base, 'Layout'].includes(name));
-  const groups = [...base, ...extra, 'Layout'];
+  const groups = ['Common', ...base, ...extra, 'Layout'];
+  const common = ['Table', 'Image', 'Chart', 'Equation', 'Box', 'Page break', 'Reference list'];
   const search = h('input', { type: 'text', class: 'palette-search', spellcheck: 'false', placeholder: 'Search blocks' });
   search.addEventListener('input', () => {
     closeHelpCard();
     const term = search.value.trim().toLowerCase();
     palette.querySelectorAll('.palette-grid button').forEach((tile) => {
-      tile.hidden = term !== '' && !templateMatches(tile.template, term);
+      tile.hidden = term !== '' && (tile.closest('.palette-grid.common') || !templateMatches(tile.template, term));
     });
     palette.querySelectorAll('.palette-grid').forEach((grid) => {
       const empty = ![...grid.children].some((tile) => !tile.hidden);
       grid.hidden = empty;
       grid.previousElementSibling.hidden = empty;
     });
+    let none = palette.querySelector('.palette-none');
+    if (!none) {
+      none = h('div', { class: 'palette-none recent-empty', text: 'No blocks match' });
+      palette.append(none);
+    }
+    none.hidden = ![...palette.querySelectorAll('.palette-grid')].every((grid) => grid.hidden);
   });
   const help = h('button', { type: 'button', class: 'palette-help', title: 'What each block does', html: '<b>?</b><span>Help</span>' });
   help.addEventListener('click', () => {
     palette.classList.toggle('helping');
     help.classList.toggle('on', palette.classList.contains('helping'));
     closeHelpCard();
+  });
+  search.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      const first = [...palette.querySelectorAll('.palette-grid button')].find((tile) => !tile.hidden && tile.offsetParent);
+      if (first) {
+        event.preventDefault();
+        first.click();
+      }
+    } else if (event.key === 'ArrowDown') {
+      const first = [...palette.querySelectorAll('.palette-grid button')].find((tile) => !tile.hidden && tile.offsetParent);
+      if (first) {
+        event.preventDefault();
+        first.focus();
+      }
+    }
   });
   palette.append(h('div', { class: 'palette-head' }, search, help));
   new MutationObserver(() => {
@@ -2389,10 +2453,10 @@ function buildPalette() {
   }).observe(palette, { attributes: true, attributeFilter: ['hidden'] });
   const tints = ['#fbbc04', '#ea4335', '#4285f4', '#34a853', '#a142f4', '#24c1e0', '#fa7b17', '#5856d6', '#f538a0', '#00a9a5', '#ff9500', '#af52de'];
   groups.forEach((name, groupIndex) => {
-    const items = TEMPLATES.filter((template) => template.group === name);
+    const items = name === 'Common' ? common.map((label) => TEMPLATES.find((template) => template.label === label)).filter(Boolean) : TEMPLATES.filter((template) => template.group === name);
     if (!items.length) return;
     palette.append(h('div', { class: 'palette-group', text: name }));
-    const grid = h('div', { class: 'palette-grid' });
+    const grid = h('div', { class: `palette-grid${name === 'Common' ? ' common' : ''}` });
     items.forEach((template, index) => {
       const tile = h('button', {
         html: `${icon(template.icon, 26)}<span>${template.label}</span>`,
@@ -2687,7 +2751,7 @@ function showStart(state) {
   const pool = everything ? S.library.filter((item) => !query || `${item.name} ${item.folder}`.toLowerCase().includes(query)).map((item) => item.path) : state.recent || [];
   const picked = query ? pool.slice(0, 60) : everything ? pool : pool.slice(0, 8);
   const order = localStorage.getItem('studio.recentSort') || 'opened';
-  const nameOf = (path) => (path.split(/[\\/]/).pop() || '').toLowerCase();
+  const nameOf = (path) => String(essayInfo(state, path).title || (path.split(/[\\/]/).pop() || '').replace(/\.txt$/i, '')).toLowerCase();
   const items = order === 'name' ? [...picked].sort((a, b) => nameOf(a).localeCompare(nameOf(b))) : order === 'edited' ? [...picked].sort((a, b) => (essayInfo(state, b).modified || 0) - (essayInfo(state, a).modified || 0)) : picked;
   const listView = localStorage.getItem('studio.recentView') === 'list';
   $('#recent').classList.toggle('as-list', listView);
@@ -2706,7 +2770,8 @@ function showStart(state) {
   });
   document.querySelector('#recentBox .recent-title').textContent = S.showAll && !query ? 'All essays' : query ? 'Search' : 'Recent';
   S.shownRecent = items;
-  $('#recentBox').hidden = !items.length && !query && !(state.recent || []).length;
+  const none = !items.length && !query && !(state.recent || []).length && !S.showAll;
+  $('#recentBox').hidden = false;
   const search = $('#recentSearch');
   search.oninput = async () => {
     S.recentQuery = search.value;
@@ -2728,16 +2793,7 @@ function showStart(state) {
   bindTilt($('#start .tiles'), '.tile');
   $('#recent').replaceChildren(
     ...(query && !items.length ? [h('div', { class: 'recent-empty', text: 'No essays match' })] : []),
-    ...(!query && (S.showAll || (state.recent || []).length >= 8) ? [h('button', {
-      type: 'button',
-      class: 'sheet-more-all',
-      html: `${icon(S.showAll ? 'up' : 'folder', 22)}<span>${S.showAll ? 'Show less' : 'Show all essays'}</span>`,
-      onclick: async () => {
-        if (!S.showAll && !S.library) S.library = (await api('/api/library')).items || [];
-        S.showAll = !S.showAll;
-        showStart(state);
-      },
-    })] : []),
+    ...(none ? [h('div', { class: 'recent-empty first' }, h('span', { text: 'No essays yet. Start one above, or ' }), h('button', { type: 'button', class: 'link-button', text: 'look at a finished sample essay', onclick: () => openSample() }), h('span', { text: '.' }))] : []),
     ...items.map((path, index) => {
       const parts = path.split(/[\\/]/);
       const info = essayInfo(state, path);
@@ -2765,21 +2821,42 @@ function showStart(state) {
         },
       });
       card.querySelector('.sheet-title').textContent = name;
-      card.querySelector('.sheet-where').textContent = info.modified ? `${folder} · ${timeAgo(info.modified)}` : folder;
-      const more = h('span', { class: 'sheet-more', role: 'button', title: 'More', html: icon('more', 18) });
+      const stem = (path.split(/[\\/]/).pop() || '').replace(/\.txt$/i, '');
+      const where = [stem.toLowerCase() !== name.toLowerCase() ? stem : (info.title ? '' : folder), info.modified ? timeAgo(info.modified) : ''].filter(Boolean).join(' · ');
+      card.querySelector('.sheet-where').textContent = where;
+      card.querySelector('.sheet-where').title = path;
+      const more = h('span', { class: 'sheet-more', role: 'button', title: 'More', 'aria-label': 'More', html: icon('more', 18) });
       more.addEventListener('click', (event) => {
         event.stopPropagation();
         showMenu(more, [
+          { value: 'rename', label: 'Rename file' },
+          { value: 'copy', label: 'Make a copy' },
           { value: 'forget', label: 'Remove from list' },
-          { value: 'trash', label: 'Delete file', style: 'color:var(--danger)' },
+          { value: 'trash', label: 'Delete', style: 'color:var(--danger)' },
         ], '', async (value) => {
+          if (value === 'rename') {
+            renameEssayCard(card, path, stem, state);
+            return;
+          }
+          if (value === 'copy') {
+            const next = await api('/api/copy_file', { path });
+            if (next.error) {
+              toast(next.error.replace(/^\w+: /, ''), true);
+              return;
+            }
+            S.library = null;
+            toast(`Made ${String(next.made || '').split(/[\\/]/).pop().replace(/\.txt$/i, '')}`);
+            showStart(next);
+            return;
+          }
           card.classList.add('gone');
           await new Promise((resolve) => setTimeout(resolve, 320));
           try {
             const next = await api(value === 'trash' ? '/api/trash' : '/api/forget', { path });
             if (next.error) throw new Error(next.error.replace(/^\w+: /, ''));
             S.library = null;
-            toast(value === 'trash' ? 'Moved to the Recycle Bin' : 'Removed from the list');
+            if (value === 'trash') deletedToast('Essay deleted', next.undo);
+            else toast('Removed from Recent. Search still finds it.');
             showStart(next);
           } catch (error) {
             card.classList.remove('gone');
@@ -2790,12 +2867,87 @@ function showStart(state) {
       card.append(more);
       return card;
     }),
+    ...(!query && (S.showAll || (state.recent || []).length >= 1) ? [h('button', {
+      type: 'button',
+      class: 'sheet-more-all',
+      html: `${icon(S.showAll ? 'up' : 'folder', 22)}<span>${S.showAll ? 'Show less' : 'Show all essays'}</span>`,
+      onclick: async () => {
+        if (!S.showAll && !S.library) S.library = (await api('/api/library')).items || [];
+        S.showAll = !S.showAll;
+        showStart(state);
+      },
+    })] : []),
   );
   $('#recentSelect').onclick = () => {
     S.recentPick = S.recentPick ? null : new Set();
     showStart(state);
   };
   paintRecentBar(state);
+}
+
+function deletedToast(text, tokens) {
+  toast(text, false, tokens && tokens.length ? [{ label: 'Undo', run: async () => {
+    const back = await api('/api/untrash', { tokens });
+    if (back.error) {
+      toast(back.error.replace(/^\w+: /, ''), true);
+      return;
+    }
+    S.library = null;
+    showStart(back);
+    toast(tokens.length > 1 ? 'Essays brought back' : 'Essay brought back');
+  } }] : []);
+}
+
+function renameEssayCard(card, path, stem, state) {
+  const title = card.querySelector('.sheet-where');
+  const input = h('input', { type: 'text', class: 'sheet-rename', value: stem, spellcheck: 'false', 'aria-label': 'File name' });
+  title.replaceChildren(input);
+  card.classList.add('renaming');
+  const stop = (event) => event.stopPropagation();
+  ['click', 'mousedown', 'pointerdown', 'keydown'].forEach((name) => input.addEventListener(name, stop));
+  let done = false;
+  const finish = async (save) => {
+    if (done) return;
+    done = true;
+    card.classList.remove('renaming');
+    const name = input.value.trim();
+    if (!save || !name || name === stem) {
+      showStart(state);
+      return;
+    }
+    const next = await api('/api/rename_file', { path, name });
+    if (next.error) {
+      toast(next.error.replace(/^\w+: /, ''), true);
+      showStart(state);
+      return;
+    }
+    S.library = null;
+    if (next.renamed && next.renamed !== path) {
+      ['studio.where', 'studio.peek'].forEach((store) => {
+        try {
+          const all = JSON.parse(localStorage.getItem(store) || '{}');
+          if (all[path]) {
+            all[next.renamed] = all[path];
+            delete all[path];
+            localStorage.setItem(store, JSON.stringify(all));
+          }
+        } catch (error) {
+          localStorage.removeItem(store);
+        }
+      });
+    }
+    toast(`Renamed to ${name}`);
+    showStart(next);
+  };
+  input.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') finish(true);
+    else if (event.key === 'Escape') finish(false);
+  });
+  input.addEventListener('blur', () => finish(true));
+  setTimeout(() => {
+    input.focus();
+    input.select();
+  }, 0);
 }
 
 function paintRecentBar(state) {
@@ -2823,7 +2975,8 @@ function paintRecentBar(state) {
       showStart(state);
       return;
     }
-    toast(next.failed ? `${done}, but ${next.failed} could not be changed` : done);
+    if (route === '/api/trash' && next.undo && next.undo.length) deletedToast(next.failed ? `${done}, but ${next.failed} could not be deleted` : done, next.undo);
+    else toast(next.failed ? `${done}, but ${next.failed} could not be changed` : done);
     showStart(next);
   };
   bar.replaceChildren(
@@ -2832,14 +2985,48 @@ function paintRecentBar(state) {
       S.recentPick = count === items.length ? new Set() : new Set(items);
       showStart(state);
     } }),
-    h('button', { type: 'button', class: 'pill ghost small', text: 'Remove from list', disabled: !count, onclick: () => act('/api/forget', count === 1 ? 'Removed from the list' : `${count} removed from the list`) }),
-    h('button', { type: 'button', class: 'pill small danger-pill', html: `${icon('trash', 14)}<span>Delete</span>`, disabled: !count, onclick: () => act('/api/trash', count === 1 ? 'Moved to the Recycle Bin' : `${count} moved to the Recycle Bin`) }),
+    h('button', { type: 'button', class: 'pill ghost small', text: 'Remove from list', disabled: !count, onclick: () => act('/api/forget', count === 1 ? 'Removed from Recent' : `${count} removed from Recent`) }),
+    h('button', { type: 'button', class: 'pill small danger-pill', html: `${icon('trash', 14)}<span>Delete</span>`, disabled: !count, onclick: () => act('/api/trash', count === 1 ? 'Essay deleted' : `${count} essays deleted`) }),
   );
   reveal(bar);
 }
 
+function peekAll() {
+  try {
+    return JSON.parse(localStorage.getItem('studio.peek') || '{}');
+  } catch (error) {
+    return {};
+  }
+}
+
+function peekRead(path) {
+  return (path && peekAll()[path]) || {};
+}
+
+function peekSave(path, data) {
+  if (!path) return;
+  const all = peekAll();
+  delete all[path];
+  all[path] = data;
+  const keys = Object.keys(all);
+  keys.slice(0, Math.max(0, keys.length - 12)).forEach((key) => delete all[key]);
+  try {
+    localStorage.setItem('studio.peek', JSON.stringify(all));
+  } catch (error) {
+    localStorage.removeItem('studio.peek');
+  }
+}
+
 async function openPath(path) {
-  load(await api('/api/open', { path }));
+  if (typeof flowQuiet === 'function') flowQuiet(true);
+  let state;
+  try {
+    state = await api('/api/open', { path });
+  } catch (error) {
+    if (typeof flowQuiet === 'function' && S.name) flowQuiet(false);
+    throw error;
+  }
+  load(state);
 }
 
 function load(state) {
@@ -2853,6 +3040,13 @@ function load(state) {
   S.source = state.source;
   S.name = state.name;
   S.path = state.path || state.name;
+  const peek = peekRead(S.path);
+  if (typeof SRC !== 'undefined') SRC.draft = null;
+  S.sectionWords = peek.sectionWords || [];
+  S.labels = peek.labels || {};
+  S.refTitles = peek.refTitles || {};
+  S.unnamed = peek.unnamed || [];
+  S.cites = peek.cites || {};
   S.history = [state.source];
   S.index = 0;
   savedSource = state.source;
@@ -2861,7 +3055,7 @@ function load(state) {
   S.front = null;
   S.title = '';
   S.settings = headerSettings(state.source || '');
-  S.words = 0;
+  S.words = Number.isFinite(peek.words) ? peek.words : null;
   S.issues = [];
   renderIssues();
   closeEditor(true);
@@ -2980,7 +3174,7 @@ function bind() {
     unpickPage();
   });
   document.addEventListener('mousedown', (event) => {
-    if (!event.target.closest('#palette, #insertBtn')) {
+    if (!event.target.closest('#palette, #insertBtn, #fbar .fpick.addmenu, .flow-between')) {
       conceal($('#palette'));
       cancelTarget();
     }
@@ -3089,15 +3283,13 @@ function bind() {
   document.addEventListener('copy', (event) => {
     if (pagePicked(event)) {
       event.preventDefault();
-      const count = pickedPages().length;
-      if (clipPages(event)) toast(count > 1 ? `${count} pages copied` : 'Page copied');
+      clipPages(event);
       return;
     }
     if (!blockClipboard(event)) return;
     event.preventDefault();
     const ranges = clipRanges();
     writeBlockClip(event, ranges);
-    toast(ranges.length > 1 ? `${ranges.length} blocks copied` : 'Block copied');
   });
   document.addEventListener('cut', (event) => {
     if (pagePicked(event)) {

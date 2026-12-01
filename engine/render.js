@@ -23,11 +23,13 @@ html.replace(/<h([12])[^>]*\sid="([^"]+)"[^>]*>([\s\S]*?)<\/h\1>/g, (whole, leve
   if (id === 'contents' || /class="[^"]*notoc/.test(whole.slice(0, whole.indexOf('>')))) return;
   inner = inner.replace(/<span class="pn"[^>]*><\/span>/g, '');
   const match = inner.match(/^<span class="num">([^<]*)<\/span>([\s\S]*)$/);
+  const counted = whole.slice(0, whole.indexOf('>')).match(/\sdata-words="(\d+)"/);
   entries.push({
     level,
     id,
     num: match ? match[1] : '',
     title: (match ? match[2] : inner).trim(),
+    words: counted ? Number(counted[1]) : null,
   });
 });
 
@@ -40,7 +42,7 @@ const toc = entries
   .map((e) => {
     const cls = e.level === '1' ? 'l1 b' : 'l2';
     return `<a class="${cls}" href="#${e.id}"><span class="n">${e.num}</span>`
-      + `<span class="t">${e.title}</span><span class="dots"></span>`
+      + `<span class="t">${e.title}${e.words === null ? '' : ` <span class="w">(${e.words.toLocaleString('en')} ${e.words === 1 ? 'word' : 'words'})</span>`}</span><span class="dots"></span>`
       + `<span class="pg">${pageOf(e.id)}</span></a>`;
   })
   .join('\n');

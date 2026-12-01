@@ -629,7 +629,13 @@ cover-color: #1f4e79
 ### Minor heading    level 3: not numbered, not in the contents
 # Results {nonumber}      no number
 # Methods {#methods}      your own id (for @sec:methods)
+# Appendix A {notoc}      left out of the contents
+# Analysis {words}        shows "(387 words)" after it in the contents
+# Conclusion {nowords}    no word count in the contents
+# Data processing {nocount}    section left out of the word count (until the next counted section)
 ```
+
+`contents-words: sections` (or `all` to include level-2 headings) puts each section's counted words after it in the contents; `{words}` and `{nowords}` change single headings. Counts follow the word-count rules below.
 
 These level-1 headings are recognised and **never numbered**: `References`, `Bibliography`, `Works Cited`, `Sources`, `Appendix ...` (and `Abstract`, `Acknowledgements`, `Preface`, ...). The word count covers everything from the first numbered section up to the first `References` / `Appendix`. Do **not** write a `# Contents` heading: it is generated.
 

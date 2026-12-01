@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -97,6 +98,12 @@ class Browser(Session):
         self.send("Input.dispatchKeyEvent", dict(base, type="keyDown"))
         self.send("Input.dispatchKeyEvent", dict(base, type="keyUp"))
 
+    def press_text(self, char):
+        code = ord(char.upper())
+        base = {"key": char, "code": "Key" + char.upper(), "windowsVirtualKeyCode": code, "nativeVirtualKeyCode": code}
+        self.send("Input.dispatchKeyEvent", dict(base, type="keyDown", text=char))
+        self.send("Input.dispatchKeyEvent", dict(base, type="keyUp"))
+
     def type(self, text):
         for char in text:
             self.send("Input.insertText", {"text": char})
@@ -142,7 +149,7 @@ class App:
                 if self.folder.exists():
                     shutil.rmtree(self.folder)
                 break
-            except PermissionError as error:
+            except OSError as error:
                 if os.environ.get("E2E_DEBUG"):
                     print("     locked:", attempt, error.filename)
                 time.sleep(0.25)
@@ -172,9 +179,21 @@ class App:
         where = "" if keep_where else "localStorage.removeItem('studio.where');"
         self.js(f"localStorage.setItem('studio.seen-version', '{VERSION}'); localStorage.setItem('studio.toured', '1'); localStorage.setItem('studio.themed', '1'); localStorage.setItem('studio.view', '{view}'); {where}")
         self.browser.go(self.url)
-        self.js(f"openPath({json.dumps(str(self.essay))})")
-        time.sleep(1)
-        self.settled(60)
+        mine = f"(S.name === {json.dumps(ESSAY_NAME)} || (S.path || '').endsWith({json.dumps(ESSAY_NAME)})) && typeof FLOW !== 'undefined' && !!FLOW.editor && FLOW.editor.state.doc.textContent.includes('Newcomen')"
+        self.wait("document.readyState === 'complete' && typeof flowLoad === 'function' && typeof flowResume === 'function'", 20, "the app scripts to load")
+        for attempt in range(4):
+            self.js(f"openPath({json.dumps(str(self.essay))})")
+            try:
+                self.wait(mine, 10, "the demo essay to open")
+            except AssertionError:
+                if attempt == 3:
+                    state = self.js("JSON.stringify({ name: S.name, home: document.documentElement.classList.contains('home'), on: typeof FLOW !== 'undefined' && FLOW.on, doc: typeof FLOW !== 'undefined' && FLOW.editor ? FLOW.editor.state.doc.textContent.slice(0, 50) : null, sheets: document.querySelectorAll('.keys-back, #conflictSheet, .help-view').length })")
+                    raise AssertionError(f"the demo essay did not open: {state}")
+                continue
+            time.sleep(1)
+            self.settled(60)
+            if self.js(mine):
+                break
         self.js("window.__errors = []; window.addEventListener('error', (e) => __errors.push(String(e.message)))")
 
     def errors(self):
@@ -255,18 +274,19 @@ def test_reopens_where_you_left_off(app):
 
 def test_add_menu_works_with_keyboard(app):
     app.fresh()
-    app.browser.key("Tab")
+    app.caret_to_paragraph("Newcomen")
     app.js("document.querySelector('#fbar .fpick.addmenu').focus()")
     app.browser.key("Enter")
-    time.sleep(0.4)
-    check(app.js("!!FLOW.pop"), "Enter on Add should open the menu")
-    for _ in range(3):
-        app.browser.key("ArrowDown")
-    picked = app.js("[...FLOW.pop.querySelectorAll('.frow')][FLOW.pop.kbIndex].textContent.trim()")
-    check(picked == "Footnote", f"arrow keys should reach Footnote, got {picked!r}")
-    app.browser.key("Escape")
+    time.sleep(0.6)
+    check(app.js("!document.querySelector('#palette').hidden"), "Enter on Add should open every block straight away")
+    check(app.js("!!document.activeElement && document.activeElement.classList.contains('palette-search')"), "the block search should be ready for typing")
+    app.browser.type("foot")
     time.sleep(0.3)
-    check(app.js("!FLOW.pop"), "Escape should close the menu")
+    app.browser.key("Enter")
+    time.sleep(0.6)
+    check(app.js("!!document.querySelector('.finput')"), "Enter should run the first match (Footnote)")
+    check(app.js("document.querySelector('#palette').hidden"), "the palette should close after choosing")
+    app.browser.key("Escape")
 
 
 def test_design_menu_and_escape(app):
@@ -307,17 +327,112 @@ def test_slash_footnote_and_citation(app):
 
 def test_all_blocks_palette(app):
     app.fresh()
-    app.js("document.querySelector('#fbar .fpick.addmenu').dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))")
-    time.sleep(0.4)
-    app.js("[...FLOW.pop.querySelectorAll('.frow')].find((x) => x.textContent.includes('All blocks')).dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))")
+    app.caret_to_paragraph("Newcomen")
+    add = app.js("(() => { const r = document.querySelector('#fbar .fpick.addmenu').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()")
+    app.browser.click(add[0], add[1])
     time.sleep(0.8)
     box = app.js("(() => { const r = document.querySelector('#palette').getBoundingClientRect(); return [r.left, r.right, r.top, r.bottom, document.querySelector('#palette').hidden]; })()")
-    check(not box[4], "All blocks should open the palette")
+    check(not box[4], "one click on Add should open every block")
     check(box[0] >= 0 and box[1] <= 1280 and box[3] <= 760, f"palette should fit on screen: {box}")
-    check(app.js("[...document.querySelectorAll('#palette .palette-action')].map((x) => x.title).join(',')") == "Citation,Footnote", "palette should offer Citation and Footnote")
-    app.browser.key("Escape")
+    actions = app.js("[...document.querySelectorAll('#palette .palette-action')].map((x) => x.title).join(',')")
+    check(actions == "Citation,Footnote,Maths in a sentence,Figure or table reference", f"palette should offer the writing tools: {actions}")
+    tables = app.js("document.querySelectorAll('.fb[data-kind=table]').length")
+    tile = app.js("(() => { const t = [...document.querySelectorAll('#palette .palette-grid button')].find((x) => x.title === 'Table'); const r = t.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()")
+    app.browser.click(tile[0], tile[1])
+    app.wait(f"document.querySelectorAll('.fb[data-kind=table]').length === {tables + 1}", 10, "a table after two clicks")
     time.sleep(0.5)
-    check(app.js("document.querySelector('#palette').hidden"), "Escape should close the palette")
+    check(app.js("document.querySelector('#palette').hidden"), "the palette should close after inserting")
+    app.js("closeSheet && closeSheet(); closePanel && closePanel()")
+    time.sleep(0.4)
+    app.browser.click(add[0], add[1])
+    time.sleep(0.6)
+    check(not app.js("document.querySelector('#palette').hidden"), "Add should open again")
+    app.browser.click(add[0], add[1])
+    time.sleep(0.6)
+    check(app.js("document.querySelector('#palette').hidden"), "a second click on Add should close it")
+
+
+def test_font_size_can_be_typed(app):
+    app.fresh()
+    app.caret_to_paragraph("Newcomen's engine was used")
+    app.js("(() => { const ed = FLOW.editor; let p = null; ed.state.doc.descendants((n, pos) => { if (p === null && n.type.name === 'paragraph' && n.textContent.startsWith(\"Newcomen's engine was used\")) p = pos; }); ed.commands.setTextSelection({ from: p + 1, to: p + 9 }); ed.commands.focus(); })()")
+    time.sleep(0.3)
+    box = app.js("(() => { const r = document.querySelector('#fbar .fpick.size .numbox-in').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()")
+    app.browser.click(box[0], box[1])
+    time.sleep(0.3)
+    app.browser.type("15")
+    app.browser.key("Enter")
+    app.wait("/\\[Newcomen\\]\\{[^}]*size=15/.test(S.source)", 10, "size 15 in the essay")
+    app.wait("FLOW.editor.view.hasFocus()", 3, "Enter to go back to the page (focus is on " + str(app.js("document.activeElement && (document.activeElement.className || document.activeElement.tagName)")) + ")")
+    app.browser.click(box[0], box[1])
+    time.sleep(0.3)
+    app.browser.key("ArrowUp")
+    app.wait("/\\[Newcomen\\]\\{[^}]*size=16/.test(S.source)", 10, "arrow up to 16")
+    app.js("openSettings()")
+    time.sleep(0.6)
+    check(app.js("document.querySelectorAll('#panel .numbox-in').length") >= 2, "Settings font sizes should be typeable")
+    app.js("closeSettings()")
+
+
+def test_heading_options_stay_open(app):
+    app.fresh()
+    app.js("(() => { let at = null; FLOW.editor.state.doc.forEach((n, p) => { if (at === null && n.type.name === 'heading' && n.textContent.startsWith('Evaluation')) at = p; }); FLOW.editor.commands.setTextSelection(at + 3); FLOW.editor.commands.focus(); })()")
+    time.sleep(0.4)
+    style = app.js("(() => { const r = document.querySelector('#fbar .fpick.style').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()")
+    app.browser.click(style[0], style[1])
+    time.sleep(0.5)
+
+    def spot(label):
+        return app.js(f"(() => {{ const r = [...FLOW.pop.querySelectorAll('.frow')].find((x) => x.textContent.trim() === {json.dumps(label)}).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }})()")
+
+    def state():
+        return app.js("FLOW.pop ? [...FLOW.pop.querySelectorAll('.frow.checkable')].map((x) => x.classList.contains('checked')) : null")
+
+    first = state()
+    check(first and len(first) >= 3, f"the heading menu should show its options with ticks: {first}")
+    numbered = spot("Numbered")
+    app.browser.click(numbered[0], numbered[1])
+    time.sleep(0.3)
+    second = state()
+    check(second is not None, "the menu should stay open after a heading option")
+    check(first[1] != second[1], f"Numbered should switch: {first} -> {second}")
+    listed = spot("In contents")
+    app.browser.click(listed[0], listed[1])
+    time.sleep(0.3)
+    third = state()
+    check(third is not None and third[2] != first[2], f"In contents should switch in the same open menu: {third}")
+    try:
+        app.wait(r"/# Evaluation: was steam the cause\? \{(?=[^}]*nonumber)(?=[^}]*notoc)[^}]*\}/.test(S.source)", 15, "both heading flags in the essay")
+    except AssertionError:
+        line = app.js("S.source.split(String.fromCharCode(10)).find((l) => l.startsWith('# Evaluation'))")
+        raise AssertionError(f"both heading flags should be saved, got {line!r}, menu {third}")
+    app.browser.key("Escape")
+
+
+def test_saves_never_clash_with_themselves(app):
+    import threading
+
+    app.fresh()
+    source = app.js("S.source")
+    found = []
+
+    def post(kind, body):
+        request = urllib.request.Request(app.url + f"api/{kind}", data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+        return json.loads(urllib.request.urlopen(request, timeout=90).read())
+
+    def hammer(n):
+        text = source + f"\nExtra {n}\n"
+        stamp = time.time() * 1000 + 5000 + n
+        for kind in ("save", "render"):
+            if post(kind, {"source": text, "stamp": stamp, "have": "", "dpi": 96}).get("conflict"):
+                found.append((n, kind))
+
+    threads = [threading.Thread(target=hammer, args=(n,)) for n in range(8)]
+    [thread.start() for thread in threads]
+    [thread.join() for thread in threads]
+    check(not found, f"the app's own saves must never look like a change from elsewhere: {found}")
+    check(app.essay.read_text(encoding="utf-8").rstrip().endswith("Extra 7"), "the newest save should win")
+    check(not app.js("!!document.querySelector('#conflictSheet')"), "no clash box should be shown")
 
 
 def test_preview_is_read_only(app):
@@ -498,6 +613,452 @@ def test_citation_page_numbers(app):
     check(label.endswith("p. 45)") and not label.startswith("("), f"a sentence citation should read like Name (year, p. 45), got {label!r}")
 
 
+def test_two_citations_in_one_bracket(app):
+    app.fresh()
+    CHIP = "(() => { let at = null; FLOW.editor.state.doc.descendants((n, p) => { if (at === null && n.type.name === 'chip' && n.attrs.kind === 'cite' && /^\\[@[^,;\\]]+\\]$/.test(n.attrs.src)) at = p; }); return at; })()"
+    pos = app.js(CHIP)
+    check(pos is not None, "the demo essay should have a citation")
+    first = app.js(f"FLOW.editor.state.doc.nodeAt({pos}).attrs.src").strip("[]@")
+    other = app.js(f"Object.keys(S.sources).find((k) => k !== {json.dumps(first)})")
+    app.js(f"FLOW.editor.commands.setTextSelection({pos + 1}); FLOW.editor.commands.focus(); FLOW.editor.view.nodeDOM({pos}).scrollIntoView({{ block: 'center' }})")
+    time.sleep(0.4)
+    app.browser.type(" ")
+    add = app.js("(() => { const r = document.querySelector('#fbar .fpick.addmenu').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()")
+    app.browser.click(add[0], add[1])
+    time.sleep(0.6)
+    tile = app.js("(() => { const t = document.querySelector('#palette .palette-action[title=Citation]'); const r = t.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()")
+    app.browser.click(tile[0], tile[1])
+    app.wait("!!document.querySelector('.fpick-list')", 10, "the source list")
+    row = app.js(f"(() => {{ const r = [...document.querySelectorAll('.fpick-list .frow')].find((x) => x.textContent.includes({json.dumps(other)})).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }})()")
+    app.browser.click(row[0], row[1])
+    app.wait("!!document.querySelector('.fcite')", 10, "the citation card")
+    src = app.js(f"FLOW.editor.state.doc.nodeAt({pos}).attrs.src")
+    check(src == f"[@{first}; @{other}]", f"the second citation should join the first bracket, got {src!r}")
+    check(app.js("document.querySelectorAll('.fcite .fcite-item').length") == 2, "the card should list both sources")
+    app.browser.key("Escape")
+    app.settled()
+    label = app.js(f"FLOW.editor.view.nodeDOM({pos}).textContent")
+    check(label.startswith("(") and ";" in label, f"the chip should read like (A, 2020; B, 2021), got {label!r}")
+    pdf_text = app.js(f"S.source.includes('[@{first}; @{other}]')")
+    check(pdf_text, "the essay should store one grouped citation")
+    app.js(f"FLOW.editor.view.nodeDOM({pos}).scrollIntoView({{ block: 'center' }})")
+    time.sleep(0.3)
+    spot = app.js(f"(() => {{ const r = FLOW.editor.view.nodeDOM({pos}).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }})()")
+    app.browser.click(spot[0], spot[1])
+    app.wait("!!document.querySelector('.fcite .fcite-drop')", 10, "the remove buttons")
+    drop = app.js("(() => { const r = document.querySelectorAll('.fcite .fcite-drop')[1].getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()")
+    app.browser.click(drop[0], drop[1])
+    time.sleep(0.4)
+    check(app.js(f"FLOW.editor.state.doc.nodeAt({pos}).attrs.src") == f"[@{first}]", "taking a source out should leave the first one")
+    app.browser.key("Escape")
+
+
+def test_backspace_never_deletes_a_figure(app):
+    app.fresh()
+    figures = "document.querySelectorAll('.fb[data-kind=figure]').length"
+    before = app.js(figures)
+    app.js("(() => { const ed = FLOW.editor; let p = null; ed.state.doc.descendants((n, pos) => { if (p === null && n.type.name === 'paragraph' && n.textContent.startsWith('Historians agree')) p = pos; }); ed.commands.setTextSelection(p + 1); ed.commands.focus(); })()")
+    app.browser.key("Backspace")
+    time.sleep(0.3)
+    check(app.js(figures) == before, "the first Backspace must not delete the figure above")
+    check(app.js("FLOW.editor.state.selection.node && FLOW.editor.state.selection.node.type.name") == "figureBlock", "the first Backspace should select the figure")
+    app.js("(() => { const ed = FLOW.editor; let p = null; ed.state.doc.descendants((n, pos) => { if (p === null && n.type.name === 'paragraph' && n.textContent.startsWith('In 1801 the painter')) p = pos + n.nodeSize - 1; }); ed.commands.setTextSelection(p); ed.commands.focus(); })()")
+    app.browser.send("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Delete", "code": "Delete", "windowsVirtualKeyCode": 46})
+    app.browser.send("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Delete", "code": "Delete", "windowsVirtualKeyCode": 46})
+    time.sleep(0.3)
+    check(app.js(figures) == before, "Delete at the end of a paragraph must not delete the figure below")
+
+
+def test_typing_in_help_never_reaches_the_essay(app):
+    app.fresh()
+    app.caret_to_paragraph("Newcomen")
+    before = app.js("S.source")
+    app.browser.send("Input.dispatchKeyEvent", {"type": "keyDown", "key": "F1", "code": "F1", "windowsVirtualKeyCode": 112})
+    app.browser.send("Input.dispatchKeyEvent", {"type": "keyUp", "key": "F1", "code": "F1", "windowsVirtualKeyCode": 112})
+    time.sleep(0.5)
+    check(app.js("!!document.getElementById('helpSheet')"), "F1 should open Help")
+    for char in "error bars":
+        app.browser.send("Input.dispatchKeyEvent", {"type": "keyDown", "key": char, "text": char, "code": f"Key{char.upper()}" if char.isalpha() else "Space", "windowsVirtualKeyCode": ord(char.upper())})
+        app.browser.send("Input.dispatchKeyEvent", {"type": "keyUp", "key": char, "code": f"Key{char.upper()}" if char.isalpha() else "Space", "windowsVirtualKeyCode": ord(char.upper())})
+    time.sleep(0.6)
+    check(app.js("S.source") == before, "typing with Help open must not change the essay")
+    check(app.js("document.querySelector('.help-search').value") == "error bars", "the letters should go into the Help search")
+    check(app.js("document.querySelectorAll('.help-q').length") >= 1, "Help search should find the chart block help")
+    app.browser.key("Escape")
+
+
+def test_duplicate_gets_a_new_label(app):
+    app.fresh()
+    pos = app.js("(() => { let at = null; FLOW.editor.state.doc.forEach((n, p) => { if (at === null && n.type.name === 'figureBlock' && n.attrs.kind === 'timeline') at = p; }); return at; })()")
+    app.js(f"flowDuplicate({pos})")
+    app.wait("(S.source.match(/^id: dates-2$/m) || []).length === 1", 10, "the copy to get id dates-2")
+    app.settled()
+    check(not [e for e in app.js("S.issues.map((i) => i.text)") if "same" in e.lower()], "duplicating should not cause a duplicate-label problem")
+
+
+def test_heading_new_page_follows_the_setting(app):
+    app.fresh()
+    states = app.js("(() => { let out = null; FLOW.editor.state.doc.forEach((n, p) => { if (out === null && n.type.name === 'heading' && n.textContent.startsWith('Steam and the location')) out = flowHeadingItems(p, n).map((i) => i.check); }); return out; })()")
+    check(states and states[0] is False, f"with section-breaks: no, a heading should not show Starts a new page ticked: {states}")
+
+
+def test_selected_text_font_shows(app):
+    app.fresh()
+    app.js("(() => { const ed = FLOW.editor; let p = null; ed.state.doc.descendants((n, pos) => { if (p === null && n.type.name === 'paragraph' && n.textContent.startsWith(\"Newcomen's engine was used\")) p = pos; }); ed.commands.setTextSelection({ from: p + 1, to: p + 9 }); ed.commands.focus(); flowSetFmt('font', 'Arial'); })()")
+    time.sleep(0.4)
+    family = app.js("(() => { let el = null; document.querySelectorAll('.flow-doc span').forEach((s) => { if (!el && s.textContent === 'Newcomen') el = s; }); return el ? getComputedStyle(el).fontFamily : null; })()")
+    check(family and "Arial" in family, f"the chosen font should show on the page, got {family!r}")
+
+
+def test_bold_button_lights_up_at_once(app):
+    app.fresh()
+    app.js("(() => { const ed = FLOW.editor; let p = null; ed.state.doc.descendants((n, pos) => { if (p === null && n.type.name === 'paragraph' && n.textContent.startsWith(\"Newcomen's engine was used\")) p = pos; }); ed.commands.setTextSelection({ from: p + 1, to: p + 9 }); ed.commands.focus(); })()")
+    time.sleep(0.2)
+    app.browser.key("b", 2)
+    time.sleep(0.25)
+    check(app.js("document.querySelector('#fbar [data-cmd=bold]').classList.contains('on')"), "B should light up straight after Ctrl+B")
+
+
+def test_pasting_plain_text_makes_lists(app):
+    app.fresh()
+    app.caret_to_paragraph("Newcomen")
+    app.browser.key("Enter")
+    app.js("(() => { const data = new DataTransfer(); data.setData('text/plain', '- first point\\n- second point\\n\\nA line that was\\nwrapped by a PDF viewer.'); FLOW.editor.view.dom.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })); })()")
+    app.wait("S.source.includes('second point')", 10, "the pasted text")
+    source = app.js("S.source")
+    check("- first point" in source and "- second point" in source and "\\- first" not in source, "pasted - lines should become a real list")
+    check("A line that was wrapped by a PDF viewer." in source, "single line breaks inside a pasted paragraph should be joined")
+
+
+def test_pages_stay_right_after_long_typing(app):
+    app.fresh()
+    app.caret_to_paragraph("Newcomen's engine was used")
+    for round in range(2):
+        for word in (" The engines spread slowly at first because coal was expensive away from the mines and repairs were hard." * 3).split(" ")[1:]:
+            app.browser.send("Input.insertText", {"text": " " + word})
+        app.settled(60)
+        time.sleep(1.5)
+        starts = app.js(PAGE_STARTS)
+        wrong = [item for item in starts if abs(item[1]) > 2.5]
+        check(not wrong, f"round {round}: every page should start where the PDF starts it: {starts}")
+        check(not app.js(OUTSIDE_PAGES), f"round {round}: text should stay on the pages")
+    inline = app.js("FLOW.gaps.filter((g) => g.kind === 'inline').length")
+    check(inline >= 0, "gaps exist")
+
+
+def test_merge_table_cells(app):
+    app.fresh()
+    app.caret_to_paragraph("Newcomen")
+    app.js("flowInsertTemplate(TEMPLATES.find((t) => t.id === 'table'))")
+    app.wait("!!SHEET.root && document.querySelectorAll('.sheet-table td[data-r]').length > 3", 15, "the table editor")
+    app.js("SHEET.picked = new Set(['1,0', '1,1']); paintPicked(); mergeCells()")
+    app.wait("S.source.split(String.fromCharCode(10)).some((line) => /^[|].*[|][ ]*<<[ ]*[|]/.test(line))", 10, "a merge marker in the essay")
+    check(app.js("(() => { const td = document.querySelector('.sheet-table td[data-r=\"1\"][data-c=\"0\"]'); return !!td && td.colSpan === 2 && !document.querySelector('.sheet-table td[data-r=\"1\"][data-c=\"1\"]'); })()"), "the merged cell should span both columns in the editor")
+    app.js("SHEET.picked = new Set(['1,0', '1,1']); unmergeCells()")
+    app.wait("!S.source.split(String.fromCharCode(10)).some((line) => /^[|].*[|][ ]*<<[ ]*[|]/.test(line))", 10, "the merge marker gone")
+    app.js("closeSheet(); closePanel()")
+
+
+def test_find_starts_at_the_caret(app):
+    app.fresh()
+    app.caret_to_paragraph("The consequence was")
+    caret = app.js("FLOW.editor.state.selection.from")
+    app.js("flowFindOpen(false)")
+    app.js("(() => { const i = document.querySelector('#ffind .ffind-in'); i.value = 'steam'; i.dispatchEvent(new Event('input')); })()")
+    time.sleep(0.3)
+    found = app.js("(() => { const s = FLOW_FIND_KEY.getState(FLOW.editor.state); return s.matches[s.index].from; })()")
+    check(found >= caret, f"the first match should be after the caret ({found} < {caret})")
+    app.js("flowFindClose()")
+
+
+def test_home_rename_delete_undo_and_search(app):
+    app.fresh()
+    extra = app.essays / "Notes for later.txt"
+    extra.write_text("title: Notes for later\n---\n# One\n\nSome words here.\n", encoding="utf-8")
+    app.js("api('/api/open', { path: " + json.dumps(str(extra)) + " }).then(() => goHome())")
+    app.wait("document.documentElement.classList.contains('home')", 10, "home")
+    forgotten = app.js("api('/api/forget', { path: " + json.dumps(str(extra)) + " }).then((s) => (s.recent || []).includes(" + json.dumps(str(extra)) + "))")
+    check(forgotten is False, "Remove from list should take it out of Recent")
+    found = app.js("api('/api/library').then((a) => a.items.some((i) => i.path === " + json.dumps(str(extra)) + "))")
+    check(found, "a removed essay should still be found by search and Show all")
+    renamed = app.js("api('/api/rename_file', { path: " + json.dumps(str(extra)) + ", name: 'Draft two' }).then((s) => s.renamed || s.error)")
+    check(str(renamed).endswith("Draft two.txt") and (app.essays / "Draft two.txt").is_file() and not extra.exists(), f"rename should rename the file: {renamed}")
+    moved = app.essays / "Draft two.txt"
+    tokens = app.js("api('/api/trash', { path: " + json.dumps(str(moved)) + " }).then((s) => s.undo)")
+    check(tokens and not moved.exists(), f"delete should remove the file and offer undo: {tokens}")
+    back = app.js("api('/api/untrash', { tokens: " + json.dumps(tokens) + " }).then((s) => s.restored)")
+    check(back and moved.is_file(), f"undo should bring the essay back: {back}")
+
+
+def test_history_counts_like_the_main_counter(app):
+    app.fresh()
+    app.caret_to_paragraph("Newcomen")
+    app.browser.type(" Extra words for a new version.")
+    app.settled(60)
+    time.sleep(1)
+    main = app.js("Number(S.words)")
+    items = app.js("api('/api/versions').then((a) => a.versions.map((v) => v.words))")
+    check(items and main in items, f"version word counts {items[:5]} should use the same rules as the main counter ({main})")
+
+
+def test_welcome_choice_opens_its_group(app):
+    app.fresh()
+    app.js("goHome()")
+    time.sleep(0.6)
+    app.js("openGallery('Languages')")
+    app.wait("!!document.querySelector('#gallery .g-section.g-flash')", 5, "the Languages section to be highlighted")
+    check(app.js("document.querySelector('#gallery .g-section.g-flash').dataset.group") == "Languages", "the right section should be highlighted")
+    app.js("(() => { const i = document.querySelector('#gallery .g-search'); i.value = 'oral'; i.dispatchEvent(new Event('input')); })()")
+    shown = app.js("[...document.querySelectorAll('#gallery .g-card')].filter((c) => !c.hidden && !c.closest('[hidden]')).map((c) => c.textContent)")
+    check(shown and all("oral" in text.lower() or "Oral" in text for text in shown), f"gallery search should filter: {shown}")
+    app.js("closeGallery()")
+
+
+def test_late_save_for_another_essay_is_ignored(app):
+    app.fresh()
+    before = app.essay.read_text(encoding="utf-8")
+    other = json.dumps(str(app.essays / "Somebody else.txt"))
+    answer = app.js(f"api('/api/save', {{ source: 'Wrong text', path: {other} }})")
+    check(answer.get("stale"), f"a save for another essay should be refused: {answer}")
+    answer = app.js(f"api('/api/render', {{ source: 'Wrong text', path: {other}, have: '', dpi: 96 }})")
+    check(answer.get("stale"), "a render for another essay should be refused")
+    check(app.essay.read_text(encoding="utf-8") == before, "the open essay must not be overwritten by another essay's late save")
+
+
+def test_outline_word_counts_are_exact(app):
+    app.fresh()
+    app.js("localStorage.setItem('studio.outline', '1'); renderOutline()")
+    app.wait("document.querySelectorAll('#outline .ol').length > 3 && !document.querySelector('#outline .ol-words.guess')", 15, "exact outline counts")
+    rows = app.js("[...document.querySelectorAll('#outline .ol')].map((r) => [r.className, r.querySelector('.ol-text').textContent, Number(r.querySelector('.ol-words').textContent.replace(/,/g, ''))])")
+    engine = app.js("S.sectionWords")
+    body = sum(row[2] for row in rows if " l1" in f" {row[0]}" and row[1] not in ("References",))
+    check(body == app.js("Number(S.words)"), f"main sections should add up to the counted words: {rows} vs {app.js('S.words')}")
+    check(any(row[1] == "References" and row[2] > 0 for row in rows), f"References should have its own count: {rows}")
+    check(app.js("getComputedStyle(document.querySelector('#outline .ol-words')).opacity") == "1", "counts should show without hovering")
+    check([row[2] for row in rows] == [item[2] for item in engine if item[0] <= 3][: len(rows)], f"outline should use the engine counts: {rows} {engine}")
+    app.js("(() => { let at = null; FLOW.editor.state.doc.forEach((n, p) => { if (at === null && n.type.name === 'heading' && n.textContent.startsWith('Conclusion')) at = p; }); const item = flowHeadingItems(at, FLOW.editor.state.doc.nodeAt(at)).find((i) => i.key === 'words'); item.run(); })()")
+    app.wait("/^# Conclusion \\{words\\}$/m.test(S.source)", 10, "the heading to ask for its count in the contents")
+    app.js("localStorage.setItem('studio.outline', '0'); renderOutline()")
+
+
+def test_queued_render_never_writes_into_the_next_essay(app):
+    import threading
+
+    app.fresh()
+    other = app.essays / "Second essay.txt"
+    other.write_text("title: Second essay\n---\n# Start\n\nThe second essay text.\n", encoding="utf-8")
+    first = str(app.essay)
+    source = app.js("S.source")
+
+    def post(route, body):
+        request = urllib.request.Request(app.url + route, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+        return json.loads(urllib.request.urlopen(request, timeout=120).read())
+
+    slow = threading.Thread(target=post, args=("api/render", {"source": source + "\nOne more line.\n", "path": first, "have": "", "dpi": 96}))
+    queued = threading.Thread(target=post, args=("api/render", {"source": source + "\nQueued line.\n", "path": first, "have": "", "dpi": 96}))
+    slow.start()
+    time.sleep(0.15)
+    queued.start()
+    time.sleep(0.15)
+    post("api/open", {"path": str(other)})
+    slow.join()
+    queued.join()
+    check("Queued line" not in other.read_text(encoding="utf-8") and "second essay text" in other.read_text(encoding="utf-8"), "a render queued for one essay must never be written into the essay opened after it")
+
+
+def test_first_page_overflow_flows_to_next_page(app):
+    app.fresh()
+    app.js("api('/api/new', { template: 'extended-essay' }).then(load)")
+    app.wait("S.name.startsWith('Extended Essay') && typeof FLOW !== 'undefined' && FLOW.editor.state.doc.textContent.includes('Introduce your topic')", 30, "a new Extended Essay")
+    app.settled(60)
+    app.caret_to_paragraph("Introduce your topic")
+    sentence = " Coffee prices swing widely from year to year, and farmers rarely know what they will earn when they plant."
+    for round in range(3):
+        for word in (sentence * 4).split(" ")[1:]:
+            app.browser.send("Input.insertText", {"text": " " + word})
+        if round == 1:
+            app.browser.type(" /foot")
+            time.sleep(0.4)
+            app.browser.key("Enter")
+            time.sleep(0.5)
+            app.js("document.querySelector('.finput .fpop-input').value = 'Prices are in US cents per pound.'")
+            app.js("document.querySelector('.finput .fpop-input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))")
+            time.sleep(0.5)
+        app.settled(60)
+        time.sleep(1.5)
+        outside = app.js(OUTSIDE_PAGES)
+        check(not outside, f"round {round}: text drawn off the pages: {outside[:3]}")
+        wrong = [item for item in app.js(PAGE_STARTS) if abs(item[1]) > 2.5]
+        check(not wrong, f"round {round}: pages should start where the PDF starts them: {wrong}")
+    app.js("openPath(" + json.dumps(str(app.essay)) + ")")
+
+
+def test_click_below_last_line_stays_on_that_page(app):
+    app.fresh()
+    found = app.js("""(() => {
+      const gap = FLOW.gaps.find((g) => g.kind === 'block' && g.el.getBoundingClientRect().height > 60);
+      if (!gap) return null;
+      gap.el.scrollIntoView({ block: 'center' });
+      return true;
+    })()""")
+    check(found, "the demo essay should have a page break with blank space above it")
+    time.sleep(0.6)
+    spot = app.js("""(() => {
+      const gap = FLOW.gaps.find((g) => g.kind === 'block' && g.el.getBoundingClientRect().height > 60);
+      const r = gap.el.getBoundingClientRect();
+      const doc = FLOW.editor.view.dom.getBoundingClientRect();
+      return [doc.left + doc.width / 2, r.top + 20, FLOW.editor.view.posAtDOM(gap.el, 0)];
+    })()""")
+    app.browser.click(spot[0], spot[1])
+    time.sleep(0.4)
+    caret = app.js("FLOW.editor.state.selection.from")
+    check(caret <= spot[2], f"clicking the blank bottom of a page should leave the caret on that page ({caret} > {spot[2]})")
+
+
+def test_first_real_source_replaces_the_example(app):
+    app.fresh()
+    app.js("api('/api/new', { template: 'extended-essay' }).then(load)")
+    app.wait("S.name.startsWith('Extended Essay') && S.source.includes('@source2024')", 30, "a new Extended Essay with the example source")
+    app.settled(60)
+    key = app.js("addSource({ type: 'book', author: 'Pendergrast, Mark', year: '2010', title: 'Uncommon Grounds', publisher: 'Basic Books' }).key")
+    app.wait(f"S.source.includes('@{key}')", 10, "the new source")
+    check("source2024" not in app.js("S.source"), "the template's example source and its citations should be gone")
+    check("Surname, Firstname" not in app.js("S.source"), "the example source entry should be removed")
+    app.settled(60)
+    check(not [i for i in app.js("S.issues.map((x) => x.text)") if "source2024" in i], "no broken citations should be left")
+    app.js("openPath(" + json.dumps(str(app.essay)) + ")")
+
+
+def test_typing_while_opening_or_on_home_is_safe(app):
+    app.fresh()
+    before = app.essay.read_text(encoding="utf-8")
+    app.js("goHome()")
+    app.wait("document.documentElement.classList.contains('home')", 10, "home")
+    time.sleep(0.6)
+    check(not app.js("!!document.activeElement && !!document.activeElement.closest('.ProseMirror')"), "the hidden editor must not keep focus on the home screen")
+    for key in ("q", "q"):
+        app.browser.press_text(key)
+    for key in ("Backspace", "Backspace"):
+        app.browser.key(key)
+    time.sleep(1)
+    check(app.essay.read_text(encoding="utf-8") == before, "keys pressed on the home screen must not change the essay")
+    app.js("openPath(" + json.dumps(str(app.essay)) + ")")
+    typed = "KLMNOPQRST"
+    for char in typed:
+        app.browser.press_text(char)
+        time.sleep(0.03)
+    time.sleep(1)
+    app.settled(60)
+    text = app.essay.read_text(encoding="utf-8")
+    body = text.split("\n---\n", 1)[1]
+    check(body.lstrip("\n").startswith("# Introduction"), f"typing while the essay opens must not add lines before the first heading: {body[:60]!r}")
+    from difflib import SequenceMatcher
+
+    steps = SequenceMatcher(None, before, text, autojunk=False).get_opcodes()
+    added = [text[j1:j2].strip() for tag, i1, i2, j1, j2 in steps if tag in ("insert", "replace") and text[j1:j2].strip()]
+    removed = [before[i1:i2] for tag, i1, i2, j1, j2 in steps if tag in ("delete", "replace")]
+    check(not any(part.strip() for part in removed), f"opening must not delete anything: {removed}")
+    check(len(added) <= 1 and (not added or added[0] in typed), f"typed letters must land together and in order: {added}")
+
+
+def test_sources_panel_survives_adding_a_source(app):
+    app.fresh()
+    text = app.essay.read_text(encoding="utf-8")
+    example = "@source2024\ntype: book\nauthor: Surname, Firstname\nyear: 2024\ntitle: Title of the source\npublisher: Publisher\n\n"
+    app.essay.write_text(text.replace(":::sources\n", ":::sources\n" + example, 1), encoding="utf-8")
+    app.js("openPath(" + json.dumps(str(app.essay)) + ")")
+    app.wait("typeof FLOW !== 'undefined' && FLOW.editor && S.source.includes('@source2024')", 20, "the essay with the example source")
+    app.settled(60)
+    app.js("openPanel(S.ranges.find((range) => range.kind === 'sources'))")
+    time.sleep(0.5)
+    app.js("addSource({ type: 'website', title: 'Rates of reaction', author: 'Clark, Jim', date: '2020', url: 'https://example.org/rates' })")
+    time.sleep(0.3)
+    app.js("commitPanel(0)")
+    time.sleep(0.3)
+    source = app.js("S.source")
+    block = re.search(r"^:::sources\n(.*?)^:::$", source, re.M | re.S)
+    check(block is not None, "the sources block must survive")
+    body = block.group(1)
+    check("@clark2020" in body or "Rates of reaction" in body, f"the new source must stay inside the sources block: {body[-200:]!r}")
+    check("@allen2009" in body, "the existing sources must stay")
+    check("@source2024" not in source, "the template example must be gone")
+    after = source[block.end():]
+    check("type: website" not in after and "Rates of reaction" not in after.split("\n:::bibliography")[0], "no source text may spill into the essay")
+    app.settled(60)
+
+
+def test_reference_a_table_without_an_id(app):
+    app.fresh()
+    text = app.essay.read_text(encoding="utf-8")
+    table = "\n\nTable: Variables in the investigation.\n\n| Variable | Type |\n|:--|:--|\n| Temperature | Independent |\n| Rate | Dependent |\n\n"
+    marker = "\n# "
+    first = text.index(marker, text.index("\n---\n"))
+    second = text.index(marker, first + 3)
+    app.essay.write_text(text[:second] + table + text[second:], encoding="utf-8")
+    app.js("openPath(" + json.dumps(str(app.essay)) + ")")
+    app.wait("typeof FLOW !== 'undefined' && FLOW.editor && S.source.includes('Variables in the investigation')", 20, "the essay with the new table")
+    app.settled(60)
+    check(app.js("(S.unnamed || []).some((item) => item.caption.startsWith('Variables'))"), "the engine should list the table without an id")
+    app.caret_to_paragraph("Newcomen")
+    app.js("FLOW.editor.commands.setTextSelection(FLOW.editor.state.selection.from)")
+    for char in " @vari":
+        app.browser.press_text(char) if char.isalpha() else app.browser.send("Input.insertText", {"text": char})
+        time.sleep(0.05)
+    time.sleep(0.6)
+    rows = app.js("FLOW.slash ? FLOW.slash.list.map((item) => item.label) : []")
+    index = next((i for i, label in enumerate(rows) if "Variables" in label), None)
+    check(index is not None, f"the @ menu should offer the table without an id: {rows}")
+    app.js(f"flowSlashRun({index})")
+    time.sleep(0.4)
+    app.settled(60)
+    source = app.js("S.source")
+    check("Table: Variables in the investigation. {#variables-investigation}" in source, "picking it should give the table an id")
+    check("@tbl:variables-investigation" in source, "the reference should point at the new id")
+    check(app.js("S.labels['tbl:variables-investigation']") is not None, "the engine should know the new id")
+
+
+def test_name_in_sentence_keeps_the_caret_after_it(app):
+    app.fresh()
+    pos = app.js("(() => { let at = null; FLOW.editor.state.doc.descendants((n, p) => { if (at === null && n.type.name === 'chip' && n.attrs.kind === 'cite' && !n.attrs.src.includes(';')) at = p; }); return at; })()")
+    check(pos is not None, "the demo essay should have a citation")
+    app.js(f"FLOW.editor.view.nodeDOM({pos}).scrollIntoView({{ block: 'center' }})")
+    time.sleep(0.5)
+    app.js(f"FLOW.editor.commands.setTextSelection({pos + 1}); FLOW.editor.view.focus()")
+    r = app.js(f"(() => {{ const b = FLOW.editor.view.nodeDOM({pos}).getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; }})()")
+    app.browser.click(r[0], r[1])
+    time.sleep(0.8)
+    check(app.js("!!document.querySelector('.fcite')"), "clicking a citation should open its card")
+    app.js("[...document.querySelectorAll('.fcite-form')].find((b) => b.textContent.startsWith('Name in my sentence')).dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))")
+    time.sleep(0.4)
+    app.browser.key("Escape")
+    time.sleep(0.4)
+    for char in "zq":
+        app.browser.press_text(char)
+        time.sleep(0.05)
+    time.sleep(0.4)
+    state = app.js(f"(() => {{ const doc = FLOW.editor.state.doc; const chip = doc.nodeAt({pos}); return [chip && chip.type.name, chip && chip.attrs.src, doc.textBetween({pos + 1}, {pos + 3}, '', '')]; }})()")
+    check(state[0] == "chip" and not state[1].startswith("["), f"the citation should become a name in the sentence: {state}")
+    check(state[2] == "zq", f"typing after choosing the form should continue after the citation: {state}")
+    app.settled(60)
+
+
+def test_home_card_makes_a_copy(app):
+    app.fresh()
+    app.js("goHome()")
+    app.wait("document.documentElement.classList.contains('home')", 10, "home")
+    time.sleep(0.8)
+    made = app.js("api('/api/copy_file', { path: " + json.dumps(str(app.essay)) + " }).then((r) => { showStart(r); return r.made || r.error; })")
+    copy = app.essay.with_name(app.essay.stem + " copy.txt")
+    try:
+        check(made == str(copy), f"Make a copy should report the new file: {made}")
+        check(copy.is_file() and copy.read_text(encoding="utf-8") == app.essay.read_text(encoding="utf-8"), "the copy should be identical")
+        time.sleep(0.8)
+        check(app.js("[...document.querySelectorAll('.sheet-where')].some((x) => x.title === " + json.dumps(str(copy)) + ")"), "the copy should appear on the home screen")
+    finally:
+        if copy.is_file():
+            copy.unlink()
+
+
 def test_menus_fit_at_extra_large_size(app):
     app.fresh()
     app.js("UI.size = 1.4; applyAppearance()")
@@ -506,9 +1067,9 @@ def test_menus_fit_at_extra_large_size(app):
         for selector in ("#fbar .fpick.addmenu", "#designBtn", "#fbar .fpick.font"):
             app.js(f"document.querySelector('{selector}').dispatchEvent(new MouseEvent('mousedown', {{ bubbles: true, cancelable: true }}))")
             time.sleep(0.5)
-            box = app.js(f"(() => {{ const m = FLOW.pop.getBoundingClientRect(); const b = document.querySelector('{selector}').getBoundingClientRect(); return [m.left, m.top, m.right, m.bottom, b.left, b.bottom, innerWidth, innerHeight]; }})()")
+            box = app.js(f"(() => {{ const pal = document.querySelector('#palette'); const m = (FLOW.pop || (!pal.hidden && pal)).getBoundingClientRect(); const b = document.querySelector('{selector}').getBoundingClientRect(); return [m.left, m.top, m.right, m.bottom, b.left, b.bottom, innerWidth, innerHeight]; }})()")
             check(box and box[0] >= 0 and box[2] <= box[6] + 1 and box[3] <= box[7] + 1, f"{selector} menu should be on screen at XL: {box}")
-            check(abs(box[1] - box[5]) < 30 and abs(box[0] - box[4]) < 260, f"{selector} menu should open next to its button at XL: {box}")
+            check(abs(box[1] - box[5]) < 30 and (selector.endswith("addmenu") or abs(box[0] - box[4]) < 260), f"{selector} menu should open next to its button at XL: {box}")
             app.browser.key("Escape")
             time.sleep(0.4)
     finally:
@@ -609,9 +1170,9 @@ def test_new_page_shortcut_and_heading_option(app):
       first.run();
       let again = null;
       FLOW.editor.state.doc.forEach((n, p) => { if (n.type.name === 'heading' && n.textContent.startsWith('Evaluation')) again = flowHeadingItems(p, n)[0]; });
-      return [first.label, again.label];
+      return [first.check, again.check, again.label];
     })()""")
-    check(states[0].startswith("✓") != states[1].startswith("✓") and "Starts a new page" in states[1], f"the heading option should switch: {states}")
+    check(states[0] != states[1] and states[2] == "Starts a new page", f"the heading option should switch: {states}")
     app.wait("/# Evaluation: was steam the cause\\? \\{(newpage|samepage)\\}/.test(S.source)", 10, "the heading flag in the essay")
 
 
@@ -646,7 +1207,7 @@ def test_insert_between_blocks(app):
     box = app.js("(() => { const r = document.querySelector('.flow-between.on .flow-between-dot').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()")
     app.browser.click(box[0], box[1])
     time.sleep(0.6)
-    check(app.js("!!FLOW.pop"), "clicking + should open the Add menu")
+    check(app.js("!document.querySelector('#palette').hidden"), "clicking + should open every block")
     check(app.js("[...FLOW.editor.view.dom.children].filter((el) => !el.classList.contains('pg-gap')).length") == before + 1, "clicking + should add a new line there")
     check(app.js("FLOW.editor.state.selection.$from.parent.textContent") == "", "the caret should be on the new empty line")
     app.browser.key("Escape")
@@ -792,6 +1353,22 @@ def test_every_language_counts_words():
     check(page_lang({"language": "French"}) == "fr" and page_lang({"language": "ar"}) == "ar" and page_lang({}) == "en", "language should set the page language")
 
 
+def test_word_count_rules_for_sections_and_titles():
+    import build
+    from lib.parse import compile_text
+
+    base = "title: T\n---\n\n:::text\nstyle: bold\nsize: 17\n---\nA long research question title here\n:::\n\n# Introduction\n\none two three four five\n\n# Data processing {nocount}\n\nsix seven eight nine ten eleven\n\n# Conclusion\n\ntwelve thirteen\n\n# References\n\naa bb cc\n\n| A | B |\n|--|--|\n| ^^ | x |\n"
+    _, _, body, _, _ = compile_text(Path("t.txt"), base)
+    check(build.body_words(body) == 9, f"title text, a {{nocount}} section and References must not count: {build.body_words(body)}")
+    counted = {item["title"]: item["counted"] for item in build.section_words(body)}
+    check(counted == {"Introduction": True, "Data processing": False, "Conclusion": True, "References": False}, f"sections should know if they count: {counted}")
+    _, _, body, _, _ = compile_text(Path("t.txt"), base.replace(" {nocount}", ""))
+    check(build.body_words(body) == 17, f"without {{nocount}} the section counts: {build.body_words(body)}")
+    table = "title: T\n---\n\n# A\n\n| Temp | Time | << | Mean |\n|--:|--:|--:|--:|\n| ^^ | Trial 1 | Trial 2 | ^^ |\n| 20 | 1 | 2 | 1.5 |\n"
+    _, _, body, _, _ = compile_text(Path("t.txt"), table)
+    check("<th class=\"r\">Trial 1</th>" in body and body.index("Trial 1") < body.index("</thead>"), "a second header row under merged cells must stay in the table head")
+
+
 def test_every_template_is_detected():
     import contextlib
     import io
@@ -880,6 +1457,34 @@ APP_TESTS = [
     test_new_source_from_at_keeps_sentence,
     test_adding_a_table_keeps_other_blocks_right,
     test_new_page_shortcut_and_heading_option,
+    test_font_size_can_be_typed,
+    test_heading_options_stay_open,
+    test_saves_never_clash_with_themselves,
+    test_late_save_for_another_essay_is_ignored,
+    test_queued_render_never_writes_into_the_next_essay,
+    test_two_citations_in_one_bracket,
+    test_backspace_never_deletes_a_figure,
+    test_typing_in_help_never_reaches_the_essay,
+    test_duplicate_gets_a_new_label,
+    test_heading_new_page_follows_the_setting,
+    test_selected_text_font_shows,
+    test_bold_button_lights_up_at_once,
+    test_pasting_plain_text_makes_lists,
+    test_pages_stay_right_after_long_typing,
+    test_first_page_overflow_flows_to_next_page,
+    test_click_below_last_line_stays_on_that_page,
+    test_first_real_source_replaces_the_example,
+    test_typing_while_opening_or_on_home_is_safe,
+    test_sources_panel_survives_adding_a_source,
+    test_reference_a_table_without_an_id,
+    test_name_in_sentence_keeps_the_caret_after_it,
+    test_home_card_makes_a_copy,
+    test_merge_table_cells,
+    test_find_starts_at_the_caret,
+    test_home_rename_delete_undo_and_search,
+    test_history_counts_like_the_main_counter,
+    test_welcome_choice_opens_its_group,
+    test_outline_word_counts_are_exact,
     test_insert_between_blocks,
     test_at_finds_blocks_by_name,
     test_text_size_shortcuts,
@@ -887,7 +1492,7 @@ APP_TESTS = [
     test_essays_folder_can_move,
     test_gallery_groups,
 ]
-ENGINE_TESTS = [test_footnotes_not_counted, test_chart_with_wrong_column_still_builds, test_update_download_is_verified, test_arabic_reads_right_to_left, test_every_language_counts_words, test_every_template_is_detected, test_science_graphs_have_error_bars]
+ENGINE_TESTS = [test_footnotes_not_counted, test_chart_with_wrong_column_still_builds, test_update_download_is_verified, test_arabic_reads_right_to_left, test_every_language_counts_words, test_word_count_rules_for_sections_and_titles, test_every_template_is_detected, test_science_graphs_have_error_bars]
 
 
 def main():

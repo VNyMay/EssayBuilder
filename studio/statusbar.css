@@ -1,0 +1,128 @@
+:root {
+  --status-h: calc(38px * var(--ui));
+}
+
+#statusbar {
+  display: none;
+}
+
+html:not(.home) #statusbar {
+  display: block;
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 38px;
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+  z-index: 19;
+}
+
+html:not(.home) #scroll {
+  bottom: var(--status-h) !important;
+}
+
+html:not(.home) #statusPill,
+html:not(.home) #dock {
+  bottom: 0 !important;
+  height: calc(38px - 1px);
+  display: flex;
+  align-items: center;
+  margin: 0;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  background-image: none !important;
+  box-shadow: none !important;
+  translate: none !important;
+  opacity: 1 !important;
+  pointer-events: auto !important;
+  z-index: 20;
+}
+
+html:not(.home) #statusPill {
+  left: 6px !important;
+  padding: 0 6px;
+}
+
+html:not(.home) #statusPill[hidden] {
+  display: none;
+}
+
+html:not(.home) #statusPill:hover {
+  translate: none !important;
+  box-shadow: none !important;
+}
+
+html:not(.home) #dock {
+  left: auto !important;
+  right: 8px !important;
+  transform: none !important;
+  padding: 0 2px !important;
+}
+
+html:not(.home):has(#panel:not([hidden])) #dock,
+html:not(.home):has(#checkSheet:not([hidden])) #dock {
+  right: 8px !important;
+}
+
+html.focus-mode #statusbar {
+  display: none !important;
+}
+
+html.focus-mode #scroll {
+  bottom: 0 !important;
+}
+
+html:not(.home) #panel,
+html:not(.home) #checkSheet {
+  max-height: calc(100vh / var(--ui) - (56px * var(--ui) + 58px) - 52px);
+}
+
+.fb.sheeting > .fb-bar,
+.fb:has(> .sheet) > .fb-bar {
+  display: none;
+}
+
+.fb > .sheet .sheet-bar {
+  flex-wrap: wrap;
+  max-width: 100%;
+  row-gap: 2px;
+}
+
+html:has(.fb > .sheet) .flow-handle,
+html:has(.fb > .sheet) .flow-between {
+  display: none !important;
+}
+
+.ol-words.out {
+  opacity: 0.5;
+  text-decoration: line-through;
+}
+
+html.flow-mode:not(.home) #outline {
+  max-height: calc((100vh - var(--status-h) - 14px) / var(--ui) - (56px * var(--ui) + 58px));
+}
+
+.flow-doc .unit-keep {
+  white-space: nowrap;
+}
+
+[data-theme='dark'] .view-opt.on,
+[data-theme='dark'] .flow-outline .ol.now,
+[data-theme='dark'] .flow-outline .ol.now .ol-num {
+  color: var(--bright);
+}
+
+[data-theme='dark'] .sheet .fmt-drop {
+  color: var(--text);
+  background: var(--surface-hi);
+  border-color: var(--line-strong);
+}
+
+#panel p.hint {
+  margin: 4px 2px 2px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.45;
+}

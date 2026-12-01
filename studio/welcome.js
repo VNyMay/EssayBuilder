@@ -1,9 +1,9 @@
 const WELCOME_CHOICES = [
   { id: 'extended-essay', icon: 'bibliography', name: 'Extended Essay', note: '4,000 words, with cover, contents and references' },
   { id: 'tok-essay', icon: 'quote', name: 'TOK essay', note: '1,600 words on a prescribed title' },
-  { id: 'ia', icon: 'chart', name: 'Internal Assessment', note: 'Sciences, Maths, Business, Computer Science, Digital Society and more' },
-  { id: 'ia', icon: 'globe', name: 'Languages and CAS', note: 'English oral, French and Arabic writing, CAS reflections' },
-  { id: '', icon: 'newFile', name: 'Something else', note: 'An essay, a report, or a blank page' },
+  { id: '', group: 'Subjects', icon: 'chart', name: 'Internal Assessment', note: 'Sciences, Maths, Business, Computer Science, Digital Society and more' },
+  { id: '', group: 'Languages', icon: 'globe', name: 'Languages', note: 'English oral, French and Arabic writing tasks' },
+  { id: '', group: 'General', icon: 'newFile', name: 'Something else', note: 'An essay, a report, a lab report, or a blank page' },
 ];
 
 function welcomeClose(then) {
@@ -28,7 +28,7 @@ function welcomeSheet() {
     );
     card.addEventListener('click', () =>
       welcomeClose(() => {
-        if (item.id === 'ia' || !item.id) openGallery();
+        if (!item.id) openGallery(item.group);
         else createFrom({ id: item.id });
       }),
     );

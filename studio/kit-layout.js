@@ -18,11 +18,13 @@ registerKit({
     },
     {
       kind: 'landscape',
+      layout: false,
+      caption: false,
       label: 'Landscape page',
       icon: 'landscape',
       bodyTitle: 'Content',
-      hint: 'A sideways page for wide tables or figures.',
-      template: [':::landscape', ':::'],
+      hint: 'A sideways page. Type a wide table here, one row per line, with | between columns, or any text.',
+      template: [':::landscape', '| Column 1 | Column 2 | Column 3 | Column 4 |', '| --- | --- | --- | --- |', '|  |  |  |  |', '|  |  |  |  |', ':::'],
     },
     {
       kind: 'abstract',

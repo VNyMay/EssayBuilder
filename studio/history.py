@@ -70,7 +70,15 @@ def prose(text):
 WORD = re.compile(r"[^\W_]+(?:['’-][^\W_]+)*")
 
 
+COUNTER = None
+
+
 def words(text):
+    if COUNTER is not None:
+        try:
+            return COUNTER(text)
+        except Exception:
+            pass
     return len(WORD.findall(prose(text)))
 
 
@@ -171,7 +179,7 @@ def listing(folder):
             stat = file.stat()
         except OSError:
             continue
-        key = f"{stat.st_mtime_ns}:{stat.st_size}:{previous[0] if previous else ''}:{previous[1] if previous else ''}"
+        key = f"w3:{stat.st_mtime_ns}:{stat.st_size}:{previous[0] if previous else ''}:{previous[1] if previous else ''}"
         cached = data["stats"].get(file.name)
         if not isinstance(cached, dict) or cached.get("key") != key:
             text = texts.get(file.name) or file.read_text(encoding="utf-8")

@@ -129,7 +129,9 @@ function showMenu(button, choices, current, onPick, up) {
   const height = node.getBoundingClientRect().height;
   const room = window.innerHeight - rect.bottom;
   const above = up || (room < height + 16 && rect.top > room);
-  node.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - node.getBoundingClientRect().width - 8)) / k}px`;
+  const menuWidth = node.getBoundingClientRect().width;
+  const leftEdge = rect.left + menuWidth > window.innerWidth - 16 ? rect.right - menuWidth : rect.left;
+  node.style.left = `${Math.max(12, Math.min(leftEdge, window.innerWidth - menuWidth - 16)) / k}px`;
   node.style.top = `${(above ? Math.max(8, rect.top - height - 8) : rect.bottom + 8) / k}px`;
   button.classList.add('open');
   openMenu = { node, button };
@@ -185,6 +187,74 @@ function dropdown({ choices, value, onPick, label, className = '', keep = false,
   };
   paint();
   return button;
+}
+
+function numberBox({ value = '', choices = [], onPick, min = 1, max = 400, base = () => 11, empty = '', className = '', title = '' }) {
+  const box = h('div', { class: `numbox ${className}`.trim(), title });
+  const input = h('input', { type: 'text', class: 'numbox-in', inputmode: 'decimal', spellcheck: 'false', autocomplete: 'off', 'aria-label': (title || empty || 'Number').split(':')[0] });
+  const arrow = h('button', { type: 'button', class: 'numbox-arrow', tabindex: '-1', 'aria-label': 'Choose from a list', html: icon('chevron', 14) });
+  let current = value === null || value === undefined ? '' : String(value);
+  const paint = () => {
+    input.value = current;
+    input.placeholder = empty;
+  };
+  const clean = (raw) => {
+    const number = parseFloat(String(raw).replace(',', '.'));
+    if (!Number.isFinite(number)) return null;
+    return String(Math.round(Math.min(max, Math.max(min, number)) * 10) / 10);
+  };
+  const pick = (next) => {
+    current = next;
+    paint();
+    onPick(next);
+  };
+  const commit = () => {
+    const raw = input.value.trim();
+    if (!raw) {
+      if (empty && current !== '') pick('');
+      else paint();
+      return;
+    }
+    const next = clean(raw);
+    if (next === null) paint();
+    else if (next !== current) pick(next);
+    else paint();
+  };
+  input.addEventListener('focus', () => setTimeout(() => input.select(), 0));
+  input.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      commit();
+      box.dispatchEvent(new Event('numbox-done'));
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      paint();
+      box.dispatchEvent(new Event('numbox-done'));
+    } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+      event.preventDefault();
+      const now = parseFloat(input.value) || parseFloat(current) || base();
+      const next = clean(event.key === 'ArrowUp' ? Math.floor(now) + 1 : Math.ceil(now) - 1);
+      if (next !== null) {
+        pick(next);
+        input.select();
+      }
+    }
+  });
+  input.addEventListener('change', commit);
+  arrow.addEventListener('mousedown', (event) => event.preventDefault());
+  arrow.addEventListener('click', () => {
+    if (openMenu && openMenu.button === box) closeMenu();
+    else showMenu(box, choices, current, pick);
+  });
+  box.append(input, arrow);
+  box.input = input;
+  box.setValue = (next) => {
+    current = next === null || next === undefined ? '' : String(next);
+    if (document.activeElement !== input) paint();
+  };
+  paint();
+  return box;
 }
 
 function tweenSize(target) {

@@ -9,6 +9,27 @@ function galleryNode() {
   return node;
 }
 
+const GALLERY_WORDS = {
+  'science-ia': 'lab experiment practical biology chemistry physics ess sehs investigation research question data',
+  'lab-report': 'lab experiment practical science biology chemistry physics method results',
+  'maths-ia': 'math mathematics exploration aa ai analysis applications',
+  'cs-ia': 'computer science programming code coding software solution project',
+  'business-ia': 'business management economics company organisation',
+  'digital-society-ia': 'digital society technology inquiry',
+  'history-ia': 'history historical investigation sources',
+  'extended-essay': 'ee research 4000 words',
+  'tok-essay': 'theory of knowledge prescribed title',
+  'tok-exhibition': 'theory of knowledge objects prompt',
+  'cas-reflection': 'creativity activity service',
+  'cas-project': 'creativity activity service',
+  'english-essay': 'literature language lang lit paper hl essay',
+  'english-io': 'oral io literature language global issue',
+  'french-writing': 'language b francais writing',
+  'arabic-writing': 'language b writing',
+  report: 'business science write-up',
+  essay: 'general writing',
+};
+
 function galleryCard(item) {
   const paper = item.id
     ? h('span', { class: 'g-paper' }, item.thumb ? h('img', { src: item.thumb, alt: '', draggable: 'false' }) : null)
@@ -19,6 +40,7 @@ function galleryCard(item) {
       type: 'button',
       class: `g-card${item.mine ? ' mine' : ''}`,
       'data-template': item.id,
+      'data-words': GALLERY_WORDS[item.id] || '',
       'aria-label': item.note ? `${item.name}, ${item.note}` : item.name,
       onclick: () => createFrom(item),
     },
@@ -82,7 +104,7 @@ function saveAsTemplate() {
   }, 20);
 }
 
-async function openGallery() {
+async function openGallery(focusGroup = '') {
   const node = galleryNode();
   if (!GALLERY.items) {
     try {
@@ -97,7 +119,26 @@ async function openGallery() {
   const sections = names.map((name, index) => {
     const list = items.filter((item) => (item.group || 'General') === name);
     if (name === 'General') list.sort((a, b) => (a.id ? 1 : 0) - (b.id ? 1 : 0));
-    return h('div', { class: 'g-section', style: `--g:${index}` }, h('h3', { class: 'g-group', text: name === 'Mine' ? 'My templates' : name }), h('div', { class: 'g-grid' }, list.map(galleryCard)));
+    return h('div', { class: 'g-section', style: `--g:${index}`, 'data-group': name }, h('h3', { class: 'g-group', text: name === 'Mine' ? 'My templates' : name }), h('div', { class: 'g-grid' }, list.map(galleryCard)));
+  });
+  const search = h('input', { type: 'search', class: 'g-search', placeholder: 'Search templates', spellcheck: 'false', 'aria-label': 'Search templates' });
+  search.addEventListener('input', () => {
+    const term = search.value.trim().toLowerCase();
+    sections.forEach((section) => {
+      let shown = 0;
+      section.querySelectorAll('.g-card').forEach((card) => {
+        const hit = !term || card.textContent.toLowerCase().includes(term) || section.dataset.group.toLowerCase().includes(term) || (card.dataset.words || '').split(' ').some((word) => word.startsWith(term)) || (card.dataset.words || '').includes(` ${term}`);
+        card.hidden = !hit;
+        if (hit) shown += 1;
+      });
+      section.hidden = !shown;
+    });
+  });
+  search.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      const first = cards.find((card) => !card.hidden && !card.closest('[hidden]'));
+      if (first) first.click();
+    }
   });
   const cards = sections.flatMap((section) => [...section.querySelectorAll('.g-card')]);
   node.replaceChildren(
@@ -108,6 +149,7 @@ async function openGallery() {
         'div',
         { class: 'g-head' },
         h('h2', { class: 'g-title', text: 'New essay' }),
+        search,
         h('button', { type: 'button', class: 'round g-close', title: 'Close (Esc)', html: icon('close', 18), onclick: closeGallery }),
       ),
       ...sections,
@@ -116,6 +158,17 @@ async function openGallery() {
   GALLERY.busy = false;
   node.hidden = false;
   document.documentElement.classList.add('gallery-open');
+  const target = focusGroup && sections.find((section) => section.dataset.group === focusGroup);
+  if (target) {
+    requestAnimationFrame(() => {
+      target.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      target.classList.add('g-flash');
+      setTimeout(() => target.classList.remove('g-flash'), 1600);
+      const first = target.querySelector('.g-card');
+      if (first) first.focus({ preventScroll: true });
+    });
+    return;
+  }
   (cards.find((card) => card.dataset.template === '') || cards[0]).focus({ preventScroll: true });
 }
 

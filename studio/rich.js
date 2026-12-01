@@ -46,7 +46,7 @@ function fmtStyle(list) {
     }
     const value = item.value;
     if (item.key === 'size') css.push(NAMED_SIZES[value] ? `font-size:${NAMED_SIZES[value]}` : /^[\d.]+$/.test(value) ? `font-size:calc(${value} * var(--pt))` : `font-size:${value}`);
-    else if (item.key === 'font') css.push(`font-family:"${value}",inherit`);
+    else if (item.key === 'font') css.push(`font-family:"${value.replace(/"/g, '')}",serif`);
     else if (item.key === 'color') css.push(`color:${value === 'accent' ? 'var(--green)' : value}`);
     else if (item.key === 'bg' || item.key === 'highlight') css.push(`background-color:${value}`);
     else if (item.key === 'spacing') css.push(`letter-spacing:${/^[\d.]+$/.test(value) ? `${value}pt` : value}`);
@@ -107,7 +107,7 @@ function inlineNodes(text) {
       i += m[0].length;
     } else if ((m = rest.match(/^\[(-?@[^\]]+)\](?![({])/))) {
       flush();
-      frag.append(chip('cite', m[0], S.cites && S.cites[m[1]] ? S.cites[m[1]] : `(${m[1].replace(/^-?@/, '')})`));
+      frag.append(chip('cite', m[0], S.cites && S.cites[m[0]] ? S.cites[m[0]] : `(${m[1].replace(/^-?@/, '')})`));
       i += m[0].length;
     } else if ((m = rest.match(/^\[([^\]]*)\]\{([^{}]*)\}/))) {
       flush();
@@ -1150,7 +1150,7 @@ function setAlign(value) {
 function inlineItems() {
   const items = [{ label: 'Equation', hint: 'maths', run: () => newMath() }];
   Object.entries(S.labels || {}).forEach(([key, label]) => items.push({ label, hint: 'reference', run: () => insertInlineChip('ref', `@${key}`, label) }));
-  Object.entries(S.sources || {}).forEach(([key, label]) => items.push({ label, hint: 'source', run: () => insertInlineChip('cite', `[@${key}]`, (S.cites && S.cites[`@${key}`]) || label) }));
+  Object.entries(S.sources || {}).forEach(([key, label]) => items.push({ label, hint: 'source', run: () => insertInlineChip('cite', `[@${key}]`, (S.cites && S.cites[`[@${key}]`]) || label) }));
   if (typeof openSourceLookup === 'function') items.push({ label: 'Add source', hint: 'DOI, ISBN or link', run: () => openSourceLookup() });
   items.push({ label: 'Link', hint: 'web address', run: () => newLink() });
   items.push({ label: 'Footnote', hint: 'note at the page foot', run: () => newNote() });

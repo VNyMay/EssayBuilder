@@ -295,7 +295,7 @@ function xyChart(spec, index) {
     }
   }
   if (categories) { xlo = -0.5; xhi = categories.length - 0.5; }
-  else if (kind === 'scatter' && !spec.functions && !spec.xlog && xhi > xlo) {
+  else if ((kind === 'scatter' || (kind === 'line' && (spec.markers || series.some((s) => s.xerr && s.xerr.some(Number.isFinite)) || series[0].x.length <= 30))) && spec.markers !== false && !spec.functions && !spec.xlog && xhi > xlo) {
     const pad = (xhi - xlo) * 0.04;
     xlo -= pad;
     xhi += pad;
@@ -318,7 +318,9 @@ function xyChart(spec, index) {
     : linearScale(ylo, yhi, ph, spec.ymin, spec.ymax, Math.max(3, Math.floor(ph / 42)), true);
   const ctx = { left, top, pw, ph, ylabels, xlabels: categories ? (t) => esc(categories[t]) : null };
 
-  let out = `<defs><clipPath id="${id}"><rect x="${left}" y="${top - 2}" width="${pw}" height="${ph + 4}"/></clipPath></defs>`;
+  const bleed = 7;
+  let out = `<defs><clipPath id="${id}"><rect x="${left}" y="${top - 2}" width="${pw}" height="${ph + 4}"/></clipPath><clipPath id="${id}m"><rect x="${left - bleed}" y="${top - bleed}" width="${pw + bleed * 2}" height="${ph + bleed * 2}"/></clipPath></defs>`;
+  let dots = '';
   out += axes(ctx, xs, ys, spec) + guides(ctx, xs, ys, spec);
   out += `<g clip-path="url(#${id})">`;
   series.forEach((s, i) => {
@@ -336,9 +338,9 @@ function xyChart(spec, index) {
       });
       out += `<path d="${d}" fill="none" stroke="${st.color}" stroke-width="${spec.functions ? 2 : 1.8}" ${st.dash ? `stroke-dasharray="${st.dash}"` : ''} stroke-linejoin="round"/>`;
     }
-    out += errorBars(s, pts, ok, xs, ys, left, top, st.color);
+    dots += errorBars(s, pts, ok, xs, ys, left, top, st.color);
     const markers = spec.markers === false ? false : spec.markers || kind === 'scatter' || (kind === 'line' && !spec.functions && pts.length <= 30);
-    if (markers) pts.forEach((p, k) => { if (ok(p, k)) out += marker(st.mark, p[0], p[1], st.color, spec.markersize || 3.4); });
+    if (markers) pts.forEach((p, k) => { if (ok(p, k)) dots += marker(st.mark, p[0], p[1], st.color, spec.markersize || 3.4); });
   });
   const fits = spec.trend && !spec.functions && !categories ? series.map((s, i) => trend(s, style[i].color)).filter(Boolean) : [];
   fits.forEach((f) => {
@@ -346,7 +348,7 @@ function xyChart(spec, index) {
     const b = [left + xs.map(xs.max), top + ys.map(f.m * xs.max + f.c)];
     if ([...a, ...b].every(Number.isFinite)) out += `<line x1="${r2(a[0])}" y1="${r2(a[1])}" x2="${r2(b[0])}" y2="${r2(b[1])}" stroke="${f.color}" stroke-width="1.3" stroke-dasharray="6 3"/>`;
   });
-  out += '</g>';
+  out += `</g><g clip-path="url(#${id}m)">${dots}</g>`;
   fits.forEach((f, j) => {
     const text = `${fits.length > 1 ? `${esc(f.name)}: ` : ''}y = ${sig(f.m)}x ${f.c < 0 ? '−' : '+'} ${sig(Math.abs(f.c))}, R² = ${f.r2.toFixed(3)}`;
     out += `<text x="${left + 8}" y="${top + 14 + j * 15}" fill="${f.color}" font-size="${FS - 1}" stroke="#fff" stroke-width="3" paint-order="stroke">${text}</text>`;

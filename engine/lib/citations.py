@@ -14,7 +14,7 @@ FIELDS = {
 TYPE_NAMES = {
     "book": "book", "article": "article", "journal": "article", "website": "website", "web": "website", "webpage": "website",
     "report": "report", "chapter": "chapter", "thesis": "thesis", "newspaper": "newspaper", "video": "video", "film": "video",
-    "dataset": "dataset", "interview": "interview", "image": "image", "ai": "ai", "lecture": "lecture", "social": "social",
+    "dataset": "dataset", "archive": "report", "document": "report", "interview": "interview", "image": "image", "ai": "ai", "lecture": "lecture", "social": "social",
 }
 
 
@@ -34,6 +34,21 @@ class Name:
         return (self.org or self.family).lower()
 
 
+ORG_WORDS = re.compile(
+    r"\b(embassy|commission|ministry|office|department|council|committee|agency|organi[sz]ation|university|institute|"
+    r"bank|government|association|society|union|nations|foundation|bureau|board|parliament|court|museum|library|"
+    r"archives?|company|ltd|inc|corporation|party|league|assembly|congress|senate|service|authority|centre|center|"
+    r"trust|fund|network|programme|program|press|news|times|school|college|academy|reich|republic|kingdom|state|"
+    r"administration|secretariat|delegation|conference|tribunal|group)\b",
+    re.I,
+)
+
+
+def looks_like_org(chunk):
+    words = chunk.split()
+    return bool(ORG_WORDS.search(chunk)) or (len(words) == 1 and chunk.isupper() and len(chunk) > 1)
+
+
 def parse_names(text):
     if not text.strip():
         return []
@@ -49,7 +64,7 @@ def parse_names(text):
             names.append(Name(family, given))
         else:
             parts = chunk.split()
-            names.append(Name(parts[-1], " ".join(parts[:-1])) if len(parts) > 1 else Name(org=chunk))
+            names.append(Name(parts[-1], " ".join(parts[:-1])) if len(parts) > 1 and not looks_like_org(chunk) else Name(org=chunk))
     return names
 
 

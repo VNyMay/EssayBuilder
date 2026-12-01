@@ -6,7 +6,7 @@ const HELP = {
   list: ['Bullet points or a numbered list, with sub-points.', 'Type 1. or - and a space to start one. Enter adds an item, Tab indents it, Shift+Tab moves it back.'],
   image: ['A picture, photo or screenshot with a caption.', 'Pick a file from your computer, then set the caption and size in the panel.'],
   table: ['Data in rows and columns with a numbered caption.', 'Edit the cells in the panel.'],
-  chart: ['A line, bar, pie or scatter chart drawn from your numbers.', 'Type or paste the data in the panel and choose the chart type.'],
+  chart: ['A line, bar, pie or scatter chart drawn from your numbers, with optional error bars and a line of best fit.', 'Type or paste the data in the panel and choose the chart type. Error bars and the best-fit line are in the panel too.'],
   map: ['A real map of a country, region or the world, with points and shaded areas.', 'Type a country to focus on, then add points like Cairo | Cairo.'],
   equation: ['A displayed, numbered equation on its own line.', 'Type it as plain maths, like x^2 + sqrt(y)/2. No LaTeX needed.'],
   chemistry: ['A chemical equation inside your text.', 'Edit the reaction in the equation, like 2H2 + O2 -> 2H2O.'],

@@ -190,10 +190,12 @@ function cmdOpen() {
 document.addEventListener(
   'keydown',
   (event) => {
-    if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 'k') {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
       event.preventDefault();
       event.stopPropagation();
-      cmdOpen();
+      const writing = !event.shiftKey && typeof FLOW !== 'undefined' && FLOW.on && FLOW.editor && FLOW.editor.view.hasFocus();
+      if (writing) flowLinkPop(flowCaretAnchor());
+      else cmdOpen();
     }
   },
   true,

@@ -12,9 +12,9 @@
   --text: #0c1f18;
   --muted: #56695f;
   --line: #dde7e1;
-  --line-strong: var(--line-strong);
-  --danger-bg: var(--danger-bg);
-  --warn-bg: var(--warn-bg);
+  --line-strong: #c2d1c9;
+  --danger-bg: #fdecec;
+  --warn-bg: #fff4de;
   --warn-text: #8a5a00;
   --shadow: 12 31 24;
   --thumb: #c2d3ca;
@@ -860,6 +860,57 @@ body > :not(#scroll):not(script):not(input):not(style) {
   text-align: left;
 }
 
+.numbox {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 34px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.numbox:hover,
+.numbox.open,
+.numbox:focus-within {
+  border-color: var(--line-strong);
+}
+
+.numbox.open,
+.numbox:focus-within {
+  box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / 0.15);
+}
+
+.numbox-in {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 6px 4px 6px 14px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  outline: none;
+}
+
+.numbox-arrow {
+  display: grid;
+  place-items: center;
+  align-self: stretch;
+  width: 30px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  opacity: 0.6;
+  cursor: pointer;
+}
+
+.numbox-arrow:hover {
+  opacity: 1;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+
 .drop:hover,
 .drop.open {
   border-color: var(--line-strong);
@@ -1634,4 +1685,28 @@ html.native #bar #winctl {
 
 .right {
   min-width: 0;
+}
+
+.multi-bar .numbox {
+  width: 96px;
+  min-height: 30px;
+}
+
+#fileTag {
+  flex: none;
+  margin: 0 auto 0 -4px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgb(var(--accent-rgb) / 0.12);
+  color: var(--deep);
+  font: 600 11.5px/1.5 inherit;
+  white-space: nowrap;
+}
+
+#fileTag:not([hidden]) {
+  display: inline-block;
+}
+
+html.home #fileTag {
+  display: none;
 }

@@ -102,7 +102,7 @@ class Kit:
             if not items:
                 return raw if narrative else '<span class="bad">[source?]</span>'
             shown = citations.cite_group(items, entries, style, order, narrative)
-            label = re.sub(r"^(@[^,]+),\s*(.+)$", r"\1 [\2]", raw) if narrative else raw
+            label = re.sub(r"^(@[^,]+),\s*(.+)$", r"\1 [\2]", raw) if narrative else f"[{raw}]"
             self.cite_map[label] = re.sub(r"<[^>]+>", "", shown)
             return shown if narrative else f"<!--cite-->{shown}<!--/cite-->"
         text = re.sub(f"{MARK}(\\d+){MARK}", swap, text)

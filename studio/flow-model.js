@@ -1,3 +1,5 @@
+const FLOW_REF_NAMES = { fig: 'Figure', tbl: 'Table', eq: 'Equation', sec: 'Section', code: 'Listing', def: 'Definition', thm: 'Theorem' };
+
 const FLOW = {
   on: false,
   editor: null,
@@ -407,7 +409,18 @@ function flowListLines(list, depth, out) {
   return out;
 }
 
+const FLOW_LINES = new WeakMap();
+
 function flowNodeLines(node) {
+  let lines = FLOW_LINES.get(node);
+  if (!lines) {
+    lines = flowNodeLinesFresh(node);
+    FLOW_LINES.set(node, lines);
+  }
+  return lines.slice();
+}
+
+function flowNodeLinesFresh(node) {
   const name = node.type.name;
   if (name === 'paragraph') {
     const md = flowInlineMd(node);
@@ -540,6 +553,7 @@ function flowRangeFor(entry) {
 
 function flowCommit() {
   if (FLOW.pulling) return;
+  if (FLOW.loadedPath !== undefined && FLOW.loadedPath !== S.path) return;
   const { source, map } = flowSerialize();
   FLOW.map = map;
   if (S.panel && S.panel.range && S.panel.range.uid) {
@@ -570,6 +584,7 @@ function flowLoad() {
   FLOW.pulling = false;
   FLOW.map = flowAlignedMap(S.source);
   FLOW.lastSource = S.source;
+  FLOW.loadedPath = S.path;
   flowRenumber();
   flowStyle();
 }

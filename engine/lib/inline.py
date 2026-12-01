@@ -21,6 +21,12 @@ NARRATIVE = re.compile(
     r"(?: ?\[([^\]@;\x00]+)\](?![({]))?"
 )
 SPECIAL = {"$": "&#36;", "<": "&lt;", ">": "&gt;"}
+UNITS = (
+    "%|°C|°F|°|K|nm|µm|μm|mm|cm|m|km|mg|g|kg|µg|μg|ms|s|min|h|mL|ml|L|dm³|cm³|m³|m²|cm²|km²|"
+    "mol|mmol|M|mM|J|kJ|MJ|W|kW|MW|N|kN|Pa|kPa|atm|Hz|kHz|MHz|GHz|V|mV|mA|Ω|kΩ|dB|ppm|"
+    "KB|MB|GB|TB|kB|bit|bits|bytes|px|USD|EUR|GBP"
+)
+UNIT_GAP = re.compile(r"(?<![\w.,])(\d+(?:[.,]\d+)*) (?=(?:" + UNITS + r")(?![\w²³]))")
 HARD_BREAK = "\x02"
 
 
@@ -168,6 +174,8 @@ def render_inline(text, doc=None, where=""):
     text = re.sub(r"(?<![\w*])\*(?=[^\s*])(.+?)(?<=[^\s*])\*(?![\w*])", r"<em>\1</em>", text)
     text = re.sub(r"(?<!\w)__(?=\S)(.+?)(?<=\S)__(?!\w)", r"<strong>\1</strong>", text)
     text = re.sub(r"(?<!\w)_(?=[^\s_])(.+?)(?<=[^\s_])_(?!\w)", r"<em>\1</em>", text)
+
+    text = UNIT_GAP.sub("\\1\u00a0", text)
 
     def reference(match):
         kind, ident = match.group(1), match.group(2).rstrip("-")

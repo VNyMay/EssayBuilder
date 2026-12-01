@@ -74,6 +74,7 @@ h1 + h2 { margin-top: 0; }
 .toc a.lo .n { min-width: 4.8em; margin-right: 0.4em; }
 .toc .t { flex: none; max-width: 78%; }
 .toc a.lo .t { flex: 0 1 auto; }
+.toc .w { font-weight: 400; color: #6b6b66; font-size: 0.92em; white-space: nowrap; }
 .toc .dots { flex: 1; overflow: hidden; white-space: nowrap; margin: 0 6pt; color: #a2a29b; font-weight: 400; letter-spacing: 0.2em; }
 .toc .dots::before { content: "....................................................................................................................................................................."; }
 .toc .pg { flex: none; min-width: 1.5em; text-align: right; }
@@ -135,7 +136,7 @@ figure.fig.wrap { margin-top: 2pt; margin-bottom: 8pt; }
 figure.fig.wrap-right { float: right; margin-left: 16pt; margin-right: 0; }
 figure.fig.wrap-left { float: left; margin-right: 16pt; margin-left: 0; }
 figure.fig.wrap img { width: 100%; }
-h1, h2 { clear: both; }
+h1, h2, h3, figure:not(.wrap), .tl, .box, .adm, .thm, .steps, .cols, .abs, .eq, .eq-pair, .bibwrap, pre, .notes { clear: both; }
 .fg, .gg, .fi, .gc { break-inside: avoid; }
 .fg { display: grid; grid-template-columns: repeat(var(--cols, 2), 1fr); gap: 10pt; align-items: end; }
 .fg .fi img { width: 100%; max-height: 90mm; object-fit: contain; }

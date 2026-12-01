@@ -57,13 +57,13 @@ function flowHandleMount() {
     const items = [];
     if (textLike) {
       items.push(
-        { label: 'Text', run: into('p') },
-        { label: 'Heading', cls: 'st-h1', run: into('h1') },
-        { label: 'Sub-heading', cls: 'st-h2', run: into('h2') },
-        { label: 'Sub-sub-heading', cls: 'st-h3', run: into('h3') },
-        { label: 'Bullet list', run: into('bullet') },
-        { label: 'Numbered list', run: into('ordered') },
-        { label: 'Quote', cls: 'st-quote', run: into('quote') },
+        { label: 'Text', on: node.type.name === 'paragraph', run: into('p') },
+        { label: 'Heading', cls: 'st-h1', on: node.type.name === 'heading' && node.attrs.level === 1, run: into('h1') },
+        { label: 'Sub-heading', cls: 'st-h2', on: node.type.name === 'heading' && node.attrs.level === 2, run: into('h2') },
+        { label: 'Sub-sub-heading', cls: 'st-h3', on: node.type.name === 'heading' && node.attrs.level === 3, run: into('h3') },
+        { label: 'Bullet list', on: node.type.name === 'bulletList', run: into('bullet') },
+        { label: 'Numbered list', on: node.type.name === 'orderedList', run: into('ordered') },
+        { label: 'Quote', cls: 'st-quote', on: node.type.name === 'blockquote', run: into('quote') },
       );
     }
     if (node.type.name === 'heading') items.push(...flowHeadingItems(pos, node));
@@ -162,7 +162,27 @@ function flowMoveCurrent(direction) {
 function flowDuplicate(pos) {
   const node = FLOW.editor.state.doc.nodeAt(pos);
   if (!node) return;
-  const copy = node.type.create({ ...node.attrs, uid: flowNextUid() }, node.content, node.marks);
+  const attrs = { ...node.attrs, uid: flowNextUid() };
+  if (node.type.name === 'figureBlock') {
+    const lines = String(node.attrs.src).split('\n');
+    const end = lines.findIndex((line, index) => index > 0 && (line.trim() === '---' || line.trim() === ':::'));
+    const at = lines.findIndex((line, index) => index > 0 && (end < 0 || index < end) && /^\s*id\s*:/i.test(line));
+    if (at > 0) {
+      const old = lines[at].replace(/^\s*id\s*:\s*/i, '').trim();
+      const base = old.replace(/-\d+$/, '');
+      const used = new Set(Object.keys(S.labels || {}).map((key) => key.split(':')[1]));
+      FLOW.editor.state.doc.descendants((other) => {
+        if (other.type.name !== 'figureBlock') return;
+        const found = String(other.attrs.src).match(/^\s*id\s*:\s*(\S+)/im);
+        if (found) used.add(found[1]);
+      });
+      let n = 2;
+      while (used.has(`${base}-${n}`)) n += 1;
+      lines[at] = `id: ${base}-${n}`;
+      attrs.src = lines.join('\n');
+    }
+  }
+  const copy = node.type.create(attrs, node.content, node.marks);
   const at = pos + node.nodeSize;
   const tr = FLOW.editor.state.tr.insert(at, copy);
   FLOW.editor.view.dispatch(tr.setSelection(TT.NodeSelection.create(tr.doc, at)).scrollIntoView());
@@ -209,17 +229,36 @@ function flowHeadingItems(pos, node) {
     if (on) inner.push(drop[0]);
     const next = inner.length ? `{${inner.join(' ')}}` : '';
     FLOW.editor.view.dispatch(FLOW.editor.state.tr.setNodeMarkup(pos, null, { ...node.attrs, tail: next }));
-    const paged = drop[0] === 'newpage' ? on : drop[0] === 'samepage' ? !on : null;
-    if (paged !== null) toast(paged ? 'This heading now starts on a new page' : 'This heading now follows on the same page');
   };
   const numbered = !has('nonumber') && !has('unnumbered');
+  const mode = String((S.settings || {})['contents-words'] || '').toLowerCase();
+  const byDefault = mode === 'all' || (['sections', 'yes', 'on', 'true'].includes(mode) && node.attrs.level === 1);
+  const counted = has('words') || (byDefault && !has('nowords'));
   const listed = !has('notoc');
   const breaks = node.attrs.level === 1 && !/^(no|off|false)$/i.test(String((S.settings || {})['section-breaks'] || 'yes'));
   const ownPage = breaks ? !has('samepage') && !has('nobreak') : has('newpage') || has('pagebreak');
+  const refresh = () => {
+    const now = FLOW.editor.state.doc.nodeAt(pos);
+    return now && now.type.name === 'heading' ? flowHeadingItems(pos, now) : [];
+  };
   return [
-    { label: `${ownPage ? '✓ ' : ''}Starts a new page`, cls: 'sep-top', run: breaks ? toggle(['samepage', 'nobreak'], ownPage) : toggle(['newpage', 'pagebreak'], !ownPage) },
-    { label: `${numbered ? '✓ ' : ''}Numbered`, run: toggle('nonumber', numbered) },
-    { label: `${listed ? '✓ ' : ''}In contents`, run: toggle('notoc', listed) },
+    { key: 'newpage', label: 'Starts a new page', check: ownPage, keep: true, refresh, cls: 'sep-top', run: breaks ? toggle(['samepage', 'nobreak'], ownPage) : toggle(['newpage', 'pagebreak'], !ownPage) },
+    { key: 'number', label: 'Numbered', check: numbered, keep: true, refresh, run: toggle('nonumber', numbered) },
+    { key: 'toc', label: 'In contents', check: listed, keep: true, refresh, run: toggle('notoc', listed) },
+    ...(node.attrs.level === 1 ? [{ key: 'count', label: 'Counts toward the word limit', check: !has('nocount'), keep: true, refresh, run: toggle('nocount', !has('nocount')) }] : []),
+    ...(node.attrs.level <= 2 && listed ? [{
+      key: 'words',
+      label: 'Word count in contents',
+      check: counted,
+      keep: true,
+      refresh,
+      run: () => {
+        const inner = tail.replace(/^\{|\}$/g, '').split(/\s+/).filter((part) => part && part !== 'words' && part !== 'nowords');
+        if (counted && byDefault) inner.push('nowords');
+        if (!counted && !byDefault) inner.push('words');
+        FLOW.editor.view.dispatch(FLOW.editor.state.tr.setNodeMarkup(pos, null, { ...node.attrs, tail: inner.length ? `{${inner.join(' ')}}` : '' }));
+      },
+    }] : []),
   ];
 }
 
@@ -251,6 +290,7 @@ function flowInsertBlocks(lines, kind) {
   if (last.type.name === 'figureBlock' && after >= tr.doc.content.size) tr = tr.insert(after, state.schema.nodes.paragraph.create());
   if (first.type.name === 'figureBlock') {
     tr = tr.setSelection(TT.NodeSelection.create(tr.doc, at));
+    FLOW.reveal = { uid: first.attrs.uid, until: Date.now() + 8000 };
     FLOW.openNext = !['pagebreak', 'blank', 'spacer', 'contents', 'list-of-figures', 'list-of-tables', 'wc-start', 'wc-end'].includes(first.attrs.kind);
   } else {
     const textEnd = at + first.nodeSize - 1;
@@ -268,6 +308,33 @@ function flowGlow(pos) {
     dom.classList.add('flow-new');
     setTimeout(() => dom.classList.remove('flow-new'), 1200);
   });
+}
+
+function flowChartTable(rows) {
+  const cells = (row) => row.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((cell) => cell.trim());
+  const grid = rows.filter((row, index) => index !== 1).map(cells);
+  const width = Math.max(...grid.map((row) => row.length));
+  grid.forEach((row) => { while (row.length < width) row.push(''); });
+  const marks = new Set(['<<', '>>', '^^']);
+  const twoRows = grid.length > 2 && grid[1].some((cell) => cell === '^^') && grid[0].some((cell) => cell === '<<');
+  const top = grid[0].map((cell, c) => {
+    let k = c;
+    while (k > 0 && grid[0][k] === '<<') k -= 1;
+    return grid[0][k];
+  });
+  let header = top.map((name, c) => {
+    if (!twoRows) return marks.has(name) ? '' : name;
+    const sub = grid[1][c];
+    if (!sub || marks.has(sub)) return name;
+    return grid[0][c] === '<<' || (grid[0][c + 1] === '<<') ? `${name} ${sub}` : sub;
+  });
+  let body = grid.slice(twoRows ? 2 : 1).map((row) => row.map((cell) => (marks.has(cell) ? '' : cell)));
+  const keep = header.map((_, c) => c === 0 || body.some((row) => row[c]));
+  header = header.filter((_, c) => keep[c]);
+  body = body.map((row) => row.filter((_, c) => keep[c]));
+  const line = (row) => `| ${row.join(' | ')} |`;
+  const clean = [line(header), `|${header.map(() => '--:').join('|')}|`, ...body.map(line)];
+  return { clean, header, first: body.map((row) => row[0] || '') };
 }
 
 async function flowInsertTemplate(template) {
@@ -289,10 +356,12 @@ async function flowInsertTemplate(template) {
   if (template.kind === 'chart') {
     const rows = flowTableAbove();
     if (rows) {
-      const header = rows[0].split('|').map((cell) => cell.trim()).filter(Boolean);
-      const first = rows.slice(2).map((row) => (row.split('|').map((cell) => cell.trim()).filter(Boolean)[0] || ''));
+      const { clean, header, first } = flowChartTable(rows);
       const numeric = first.length && first.every((cell) => /^-?[\d.,]+$/.test(cell));
-      lines = [':::chart', `type: ${numeric ? 'line' : 'bar'}`, `x: ${header[0] || 'x'}`, 'caption: Chart caption.', '---', ...rows, ':::'];
+      const mean = header.slice(1).find((name) => /\b(mean|average)\b/i.test(name));
+      const spread = header.slice(1).find((name) => /uncertaint|±|\bsd\b|standard deviation|error/i.test(name));
+      const named = header.length === 2 && header[1] ? [`ylabel: ${header[1]}`] : mean ? [`y: ${mean}`, `ylabel: ${mean}`, ...(spread ? [`yerr: ${spread}`] : [])] : [];
+      lines = [':::chart', `type: ${numeric ? 'line' : 'bar'}`, `x: ${header[0] || 'x'}`, `xlabel: ${header[0] || 'x'}`, ...named, 'caption: Chart caption.', '---', ...clean, ':::'];
       toast('Made the chart from your table above. Click it to change it.');
     }
   }
@@ -307,8 +376,14 @@ function flowTableAbove() {
   const { state } = FLOW.editor;
   const limit = state.selection.from;
   let found = null;
+  let since = 0;
   state.doc.forEach((node, offset) => {
-    if (offset >= limit || node.type.name !== 'figureBlock' || node.attrs.kind !== 'table') return;
+    if (offset >= limit) return;
+    since += 1;
+    if (node.type.name === 'heading') found = null;
+    if (found && since > 3) found = null;
+    if (node.type.name !== 'figureBlock' || !['table', 'pipetable'].includes(node.attrs.kind)) return;
+    since = 0;
     const body = flowLines(node.attrs.src);
     const cut = body.indexOf('---');
     const rows = (cut >= 0 ? body.slice(cut + 1) : body).filter((line) => /^\s*\|.*\|\s*$/.test(line));
@@ -376,6 +451,43 @@ function flowWordLists(html) {
     p.remove();
   });
   return doc.body.innerHTML;
+}
+
+function flowPlainHtml(text) {
+  const esc = (value) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const bullet = /^\s*(?:[-*\u2022\u25aa\u2013])\s+/;
+  const number = /^\s*\d+[.)]\s+/;
+  return text.replace(/\r\n?/g, '\n').split(/\n\s*\n/).map((chunk) => {
+    const lines = chunk.split('\n').filter((line) => line.trim());
+    if (!lines.length) return '';
+    if (lines.every((line) => bullet.test(line))) return `<ul>${lines.map((line) => `<li><p>${esc(line.replace(bullet, ''))}</p></li>`).join('')}</ul>`;
+    if (lines.every((line) => number.test(line))) return `<ol>${lines.map((line) => `<li><p>${esc(line.replace(number, ''))}</p></li>`).join('')}</ol>`;
+    const short = lines.length > 2 && lines.every((line) => line.trim().length < 40);
+    if (short) return lines.map((line) => `<p>${esc(line.trim())}</p>`).join('');
+    const paras = [];
+    let current = '';
+    lines.forEach((line) => {
+      current = current ? `${current} ${line.trim()}` : line.trim();
+      if (/[.!?:;"”)]$/.test(line.trim())) {
+        paras.push(current);
+        current = '';
+      }
+    });
+    if (current) paras.push(current);
+    return paras.map((text) => `<p>${esc(text)}</p>`).join('');
+  }).join('');
+}
+
+function flowPastePlain(view, event) {
+  const data = event.clipboardData;
+  if (!data || data.types.includes('text/html') || data.types.includes('application/x-essay-block') || data.types.includes('application/x-essay-inline')) return false;
+  const text = data.getData('text/plain');
+  if (!text || !/\n/.test(text.trim())) return false;
+  const { $from } = view.state.selection;
+  if ($from.parent.type.spec.code || $from.parent.type.name === 'codeBlock') return false;
+  event.preventDefault();
+  view.pasteHTML(flowPlainHtml(text));
+  return true;
 }
 
 function flowPasteFiles(event) {

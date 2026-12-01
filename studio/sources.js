@@ -9,7 +9,7 @@ const SRC_TYPES = [
   ['video', 'Video'],
 ];
 
-const SRC_MORE = { chapter: 'Chapter', newspaper: 'Newspaper', report: 'Report', thesis: 'Thesis', dataset: 'Dataset' };
+const SRC_MORE = { chapter: 'Chapter', newspaper: 'Newspaper', report: 'Report', archive: 'Archive document', thesis: 'Thesis', dataset: 'Dataset' };
 
 const SRC_FORMS = {
   book: [['author', 'Authors'], ['date', 'Year'], ['title', 'Title'], ['publisher', 'Publisher'], ['city', 'City'], ['edition', 'Edition'], ['doi', 'DOI'], ['url', 'Link']],
@@ -19,11 +19,12 @@ const SRC_FORMS = {
   chapter: [['author', 'Authors'], ['date', 'Year'], ['title', 'Chapter'], ['container', 'Book'], ['editor', 'Editors'], ['publisher', 'Publisher'], ['city', 'City'], ['pages', 'Pages'], ['doi', 'DOI']],
   newspaper: [['author', 'Authors'], ['date', 'Date'], ['title', 'Title'], ['container', 'Newspaper'], ['pages', 'Pages'], ['url', 'Link'], ['accessed', 'Accessed']],
   report: [['author', 'Authors'], ['date', 'Year'], ['title', 'Title'], ['publisher', 'Publisher'], ['doi', 'DOI'], ['url', 'Link'], ['accessed', 'Accessed']],
+  archive: [['author', 'Author or office'], ['date', 'Date'], ['title', 'Title or description'], ['publisher', 'Archive'], ['url', 'Link'], ['accessed', 'Accessed']],
   thesis: [['author', 'Authors'], ['date', 'Year'], ['title', 'Title'], ['school', 'School'], ['degree', 'Degree'], ['url', 'Link']],
   dataset: [['author', 'Authors'], ['date', 'Year'], ['title', 'Title'], ['publisher', 'Publisher'], ['doi', 'DOI'], ['url', 'Link'], ['accessed', 'Accessed']],
 };
 
-const SRC_HOLDERS = { author: 'Last, First; Last, First', date: '2024', title: '', doi: '10.1000/xyz', url: 'https://', accessed: 'YYYY-MM-DD' };
+const SRC_HOLDERS = { author: 'Last, First; Last, First, or an organisation', date: '2024', title: '', doi: '10.1000/xyz', url: 'https://', accessed: 'YYYY-MM-DD' };
 
 const SRC_CONTAINER = { article: 'journal', website: 'site', video: 'site', newspaper: 'newspaper', chapter: 'book' };
 
@@ -122,7 +123,7 @@ function sourceLines(key, fields) {
 }
 
 function srcShift(at, count, extra) {
-  const all = new Set([...(S.ranges || []), ...(extra ? [extra] : [])]);
+  const all = new Set([...(S.ranges || []), ...(extra ? [extra] : []), ...(S.panel && S.panel.range ? [S.panel.range] : [])]);
   all.forEach((range) => {
     if (range.start - 1 >= at) {
       range.start += count;
@@ -155,6 +156,21 @@ function srcEnsureList(extra) {
   srcInsert(end, ['', `# ${title} {nonumber}`, '', ':::bibliography', ':::'], extra);
 }
 
+function srcDropExample(key, extra) {
+  const all = String(S.source).split('\n');
+  const start = all.findIndex((line) => line.trim() === '@source2024');
+  if (start < 0) return false;
+  let end = start + 1;
+  while (end < all.length && all[end].trim() && !all[end].trim().startsWith('@') && all[end].trim() !== ':::') end += 1;
+  const chunk = all.slice(start, end).join('\n');
+  if (!/Surname, Firstname/.test(chunk) || !/Title of the source/.test(chunk)) return false;
+  if (end < all.length && !all[end].trim() && start > 0 && /^:::sources/.test(all[start - 1].trim())) end += 1;
+  all.splice(start, end - start);
+  srcShift(start, -(end - start), extra);
+  S.source = all.join('\n').replace(/ ?\[-?@source2024(?:,[^\]]*)?\]/g, '').replace(/ ?@source2024\b(?: ?\[[^\]]*\])?/g, '');
+  return key !== 'source2024';
+}
+
 function addSource(fields, extra) {
   const existing = srcEntries();
   const doi = srcClean(fields.doi).toLowerCase();
@@ -164,6 +180,7 @@ function addSource(fields, extra) {
   const taken = srcTaken();
   const key = fields.key && /^[A-Za-z][\w:.-]*$/.test(fields.key) && !taken.has(fields.key) ? fields.key : sourceKey(fields, taken);
   const entry = sourceLines(key, fields);
+  const replaced = srcDropExample(key, extra);
   srcEnsureList(extra);
   const blocks = srcBlocks().filter((block) => !block.file);
   if (blocks.length) {
@@ -180,8 +197,23 @@ function addSource(fields, extra) {
     srcInsert(end, ['', ':::sources', ...entry, ':::'], extra);
   }
   if (typeof commitHistory === 'function') commitHistory();
+  srcPanelSync();
   schedule(150);
-  return { key, existed: false };
+  return { key, existed: false, replaced };
+}
+
+function srcPanelSync() {
+  if (!S.panel || !S.panel.range || S.panel.range.kind !== 'sources' || typeof parseBlock !== 'function') return;
+  const all = lines();
+  const range = S.panel.range;
+  const open = all[range.start - 1];
+  const close = all[range.end - 1];
+  if (!open || !/^:::\s*sources\b/.test(open.trim()) || !close || close.trim() !== ':::') {
+    closePanel();
+    return;
+  }
+  S.panel.model = parseBlock(range.kind, linesOf(range));
+  renderPanel();
 }
 
 function sourceHere() {
@@ -304,6 +336,24 @@ function srcRefresh() {
   }, 160);
 }
 
+function srcPress(cite) {
+  return {
+    onpointerdown: (event) => {
+      if (event.button !== 0 || event.currentTarget.disabled) return;
+      event.preventDefault();
+      SRC.pressed = Date.now();
+      srcSave(cite);
+    },
+    onclick: () => {
+      if (SRC.pressed && Date.now() - SRC.pressed < 1500) {
+        SRC.pressed = 0;
+        return;
+      }
+      srcSave(cite);
+    },
+  };
+}
+
 function srcButtons() {
   const ready = Boolean(srcClean(SRC.fields.title));
   SRC.root.querySelectorAll('.src-foot button[data-save]').forEach((button) => {
@@ -353,14 +403,23 @@ async function srcFind() {
 }
 
 async function srcSave(cite) {
+  if (SRC.saving) return;
   const fields = { ...SRC.fields };
   if (!srcClean(fields.title)) return;
   const onInsert = SRC.onInsert;
   const here = SRC.here;
-  const shown = await srcPreview(fields);
+  SRC.saving = true;
+  const shown = await srcPreview(fields).catch(() => null);
+  SRC.saving = false;
   const editing = srcEditing();
   closeSourceLookup(true);
-  const { key, existed } = addSource(fields, here && here.range);
+  SRC.draft = null;
+  const { key, existed, replaced } = addSource(fields, here && here.range);
+  if (!S.sources || !S.sources[key]) {
+    const who = String(fields.author || fields.org || '').split(/;| and /)[0].split(',')[0].trim() || String(fields.title || key).split(/\s+/).slice(0, 3).join(' ');
+    const year = String(fields.year || fields.date || '').slice(0, 4);
+    S.sources = { ...(S.sources || {}), [key]: `${who} ${year}`.trim() };
+  }
   const source = `[@${key}]`;
   const label = (shown && shown.cite) || `(${key})`;
   let cited = false;
@@ -374,11 +433,12 @@ async function srcSave(cite) {
     } else cited = citeAt(here, source);
   }
   if (!cite && editing && S.edit && typeof restoreSelection === 'function') restoreSelection();
-  toast(existed ? 'Already in your sources' : cited ? `Cited ${label}` : 'Source added');
+  toast(existed ? 'Already in your sources' : replaced ? 'Source added. The example source from the template is gone.' : cited ? `Cited ${label}` : 'Source added');
 }
 
 function closeSourceLookup(keep = false) {
   if (!SRC.root) return;
+  if (SRC.fields && (srcClean(SRC.fields.title) || srcClean(SRC.fields.author))) SRC.draft = { ...SRC.fields };
   clearTimeout(SRC.timer);
   SRC.root.remove();
   SRC.root = null;
@@ -392,6 +452,8 @@ function openSourceLookup(options = {}) {
   SRC.onInsert = typeof options.onInsert === 'function' ? options.onInsert : null;
   SRC.here = srcEditing() ? null : options.here || null;
   SRC.fields = { type: options.type && SRC_FORMS[options.type] ? options.type : 'website', accessed: srcToday() };
+  if (SRC.draft && !options.author && !options.type) SRC.fields = { ...SRC.draft };
+  if (options.author) SRC.fields.author = String(options.author).trim();
   SRC.keyed = false;
   SRC.fields.key = sourceKey(SRC.fields);
   const canCite = Boolean(SRC.onInsert || srcEditing() || SRC.here);
@@ -400,11 +462,11 @@ function openSourceLookup(options = {}) {
   const foot = h('div', { class: 'src-foot' });
   if (canCite) {
     foot.append(
-      h('button', { type: 'button', class: 'pill ghost', 'data-save': '1', text: 'Add only', onclick: () => srcSave(false) }),
-      h('button', { type: 'button', class: 'pill solid', 'data-save': '1', html: `${icon('plus', 16)}<span>Add and cite</span>`, onclick: () => srcSave(true) }),
+      h('button', { type: 'button', class: 'pill ghost', 'data-save': '1', text: 'Add only', ...srcPress(false) }),
+      h('button', { type: 'button', class: 'pill solid', 'data-save': '1', html: `${icon('plus', 16)}<span>Add and cite</span>`, ...srcPress(true) }),
     );
   } else {
-    foot.append(h('button', { type: 'button', class: 'pill solid', 'data-save': '1', html: `${icon('plus', 16)}<span>Add source</span>`, onclick: () => srcSave(false) }));
+    foot.append(h('button', { type: 'button', class: 'pill solid', 'data-save': '1', html: `${icon('plus', 16)}<span>Add source</span>`, ...srcPress(false) }));
   }
   const box = h(
     'div',

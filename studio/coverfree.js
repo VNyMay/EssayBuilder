@@ -249,11 +249,14 @@ function cvEditText(index) {
   const box = CV.boxes[index];
   const el = CV.page.querySelector(`.cvb[data-i="${index}"]`);
   if (!el) return;
+  const only = box.text.trim().match(/^\{(\w+)\}$/);
+  const field = only && only[1] !== 'words' && CV_FIELDS.some((item) => item[0] === only[1]) ? only[1] : null;
+  const fieldKey = field === 'question' && !headerValue('question') ? 'title' : field;
   CV.editing = index;
   el.classList.add('typing');
   el.classList.remove('empty');
   el.contentEditable = 'plaintext-only';
-  el.textContent = box.text;
+  el.textContent = field ? cvFieldValue(field) || '' : box.text;
   el.focus();
   const range = document.createRange();
   range.selectNodeContents(el);
@@ -263,6 +266,12 @@ function cvEditText(index) {
   el.onblur = () => {
     const value = el.innerText.replace(/\r/g, '').replace(/\n+$/, '');
     CV.editing = null;
+    if (field) {
+      const clean = value.replace(/\s*\n\s*/g, ' ').trim();
+      if (clean !== (cvFieldValue(field) || '')) setHeader(fieldKey, clean);
+      cvDraw();
+      return;
+    }
     if (value !== box.text) {
       cvSnapshot();
       box.text = value;
@@ -403,6 +412,15 @@ function cvDown(event, index) {
     if (CV.editing === index) return;
     document.activeElement.blur();
   }
+  const tapped = Date.now();
+  if (CV.lastDown && CV.lastDown.index === index && tapped - CV.lastDown.t < 450 && CV.boxes[index] && CV.boxes[index].kind === 'text') {
+    CV.lastDown = null;
+    event.preventDefault();
+    event.stopPropagation();
+    setTimeout(() => cvEditText(index), 0);
+    return;
+  }
+  CV.lastDown = { index, t: tapped };
   event.preventDefault();
   event.stopPropagation();
   let snapshotted = false;

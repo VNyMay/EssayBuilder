@@ -16,7 +16,14 @@ function cellKey(r, c) {
 }
 
 function cellAt(r, c) {
-  return SHEET.root ? SHEET.root.querySelector(`td[data-r="${r}"][data-c="${c}"]`) : null;
+  if (!SHEET.root) return null;
+  const exact = SHEET.root.querySelector(`td[data-r="${r}"][data-c="${c}"]`);
+  if (exact) return exact;
+  return [...SHEET.root.querySelectorAll('td[data-r]')].find((td) => {
+    const top = Number(td.dataset.r);
+    const left = Number(td.dataset.c);
+    return r >= top && r < top + td.rowSpan && c >= left && c < left + td.colSpan;
+  }) || null;
 }
 
 function cellMd(td) {
@@ -45,8 +52,60 @@ function cellStyle(text, change) {
 function readSheet() {
   if (!SHEET.root) return;
   SHEET.root.querySelectorAll('td[data-r]').forEach((td) => {
+    if (td.dataset.merged) return;
     SHEET.grid.rows[Number(td.dataset.r)][Number(td.dataset.c)] = cellMd(td);
   });
+}
+
+const MERGE_MARKS = new Set(['<<', '>>', '^^']);
+
+function mergeCells() {
+  readSheet();
+  const box = bounds();
+  if (!box || (box.top === box.bottom && box.left === box.right)) {
+    toast('Select two or more cells first. Drag across them or Shift+click.');
+    return;
+  }
+  const rows = SHEET.grid.rows;
+  const texts = [];
+  for (let r = box.top; r <= box.bottom; r += 1) {
+    for (let c = box.left; c <= box.right; c += 1) {
+      const text = String(rows[r][c] || '').trim();
+      if (text && !MERGE_MARKS.has(text)) texts.push(text);
+      rows[r][c] = r === box.top ? (c === box.left ? '' : '<<') : '^^';
+    }
+  }
+  rows[box.top][box.left] = texts.join(' ');
+  SHEET.picked = new Set();
+  drawSheet();
+  sheetCommit(250);
+}
+
+function unmergeCells() {
+  readSheet();
+  const rows = SHEET.grid.rows;
+  let box = bounds();
+  if (!box) return;
+  if (box.top === box.bottom && box.left === box.right) {
+    let right = box.left;
+    while (right + 1 < rows[box.top].length && MERGE_MARKS.has(String(rows[box.top][right + 1]).trim())) right += 1;
+    let bottom = box.top;
+    while (bottom + 1 < rows.length && MERGE_MARKS.has(String(rows[bottom + 1][box.left]).trim())) bottom += 1;
+    box = { ...box, right, bottom };
+  }
+  let changed = false;
+  for (let r = box.top; r <= box.bottom; r += 1) {
+    for (let c = box.left; c <= box.right; c += 1) {
+      if (MERGE_MARKS.has(String(rows[r][c]).trim())) {
+        rows[r][c] = '';
+        changed = true;
+      }
+    }
+  }
+  if (!changed) return;
+  SHEET.picked = new Set();
+  drawSheet();
+  sheetCommit(250);
 }
 
 function sheetCommit(delay = 450) {
@@ -128,7 +187,10 @@ function changeShape(kind) {
   if (kind === 'rowAbove' || kind === 'rowBelow') rows.splice(kind === 'rowAbove' ? Math.max(1, box.top) : box.bottom + 1, 0, Array(width).fill(''));
   if (kind === 'colLeft' || kind === 'colRight') {
     const at = kind === 'colLeft' ? box.left : box.right + 1;
-    rows.forEach((row, r) => row.splice(at, 0, r === 0 ? `Column ${width + 1}` : ''));
+    const names = new Set(rows[0].map((cell) => String(cell).trim()));
+    let n = at + 1;
+    while (names.has(`Column ${n}`)) n += 1;
+    rows.forEach((row, r) => row.splice(at, 0, r === 0 ? `Column ${n}` : ''));
     if (SHEET.grid.sep) SHEET.grid.sep.splice(at, 0, '---');
   }
   if (kind === 'delRows' && rows.length - (box.bottom - box.top + 1) >= 2) rows.splice(box.top, box.bottom - box.top + 1);
@@ -139,6 +201,9 @@ function changeShape(kind) {
   SHEET.picked = new Set();
   drawSheet();
   sheetCommit(200);
+  if (kind === 'colLeft' || kind === 'colRight') moveTo(box.top, kind === 'colLeft' ? box.left : box.right + 1);
+  else if (kind === 'rowAbove') moveTo(Math.max(1, box.top), box.left);
+  else if (kind === 'rowBelow') moveTo(box.bottom + 1, box.left);
 }
 
 function moveTo(r, c) {
@@ -190,11 +255,12 @@ function sheetKeys(event) {
   const mod = event.ctrlKey || event.metaKey;
   if (event.key === 'Tab') {
     event.preventDefault();
+    const next = c + (td.colSpan || 1);
     if (event.shiftKey) moveTo(c > 0 ? r : r - 1, c > 0 ? c - 1 : width - 1);
-    else moveTo(c < width - 1 ? r : r + 1, c < width - 1 ? c + 1 : 0);
+    else moveTo(next < width ? r : r + 1, next < width ? next : 0);
   } else if (event.key === 'Enter') {
     event.preventDefault();
-    moveTo(event.shiftKey ? r - 1 : r + 1, c);
+    moveTo(event.shiftKey ? r - 1 : r + (td.rowSpan || 1), c);
   } else if (event.key === 'Escape') {
     event.preventDefault();
     deselect();
@@ -246,6 +312,20 @@ function sheetBar(mode) {
     tool('<span class="shape">− Row</span>', 'Delete rows', () => changeShape('delRows'), 'danger'),
     tool('<span class="shape">− Col</span>', 'Delete columns', () => changeShape('delCols'), 'danger'),
   ];
+  const grid = tool('<span class="shape">Rows &amp; columns</span><span class="shape-chev">▾</span>', 'Add or delete rows and columns, merge cells', () => showMenu(grid, [
+    { value: 'rowAbove', label: 'Insert row above' },
+    { value: 'rowBelow', label: 'Insert row below' },
+    { value: 'colLeft', label: 'Insert column left' },
+    { value: 'colRight', label: 'Insert column right' },
+    { value: 'merge', label: 'Merge selected cells' },
+    { value: 'unmerge', label: 'Unmerge cells' },
+    { value: 'delRows', label: 'Delete rows', style: 'color:var(--danger)' },
+    { value: 'delCols', label: 'Delete columns', style: 'color:var(--danger)' },
+  ], '', (value) => {
+    if (value === 'merge') mergeCells();
+    else if (value === 'unmerge') unmergeCells();
+    else changeShape(value);
+  }));
   if (mode === 'below') return h('div', { class: 'fmtbar sheet-bar' }, h('span', { class: 'sheet-name', text: 'Chart data' }), sep(), ...shape);
   return h(
     'div',
@@ -264,7 +344,8 @@ function sheetBar(mode) {
     tool(icon('alignCenter', 16), 'Centre column', () => alignColumns('center')),
     tool(icon('alignRight', 16), 'Align column right', () => alignColumns('right')),
     sep(),
-    ...shape,
+    sep(),
+    grid,
     tool(icon('close', 14), 'Clear formatting', () => restyle({ key: 'size', value: '', clear: true })),
   );
 }
@@ -284,7 +365,15 @@ function drawSheet() {
   SHEET.grid.rows.forEach((row, r) => {
     const tr = h('tr', { class: r === 0 && head ? 'head' : '' }, h('th', { class: 'row-handle', 'data-r': r, title: 'Select row' }));
     row.forEach((text, c) => {
+      if (MERGE_MARKS.has(String(text).trim())) return;
       const td = h('td', { 'data-r': r, 'data-c': c, contenteditable: 'true', spellcheck: 'false' });
+      let across = 1;
+      while (c + across < row.length && String(row[c + across]).trim() === '<<') across += 1;
+      let down = 1;
+      while (r + down < SHEET.grid.rows.length && String(SHEET.grid.rows[r + down][c]).trim() === '^^') down += 1;
+      if (across > 1) td.colSpan = across;
+      if (down > 1) td.rowSpan = down;
+      if (across > 1 || down > 1) td.classList.add('merged');
       const align = sep[c] || '';
       td.style.textAlign = align.startsWith(':') && align.endsWith(':') ? 'center' : align.endsWith(':') ? 'right' : align.startsWith(':') ? 'left' : '';
       td.append(inlineNodes(text));
@@ -407,6 +496,24 @@ function openSheet(range) {
   });
   drawSheet();
   positionSheet();
+  requestAnimationFrame(() => {
+    if (!SHEET.root || SHEET.root.contains(document.activeElement)) return;
+    let td = null;
+    if (S.clickAt && Date.now() - S.clickAt.t < 1500) {
+      const under = document.elementFromPoint(S.clickAt.x, S.clickAt.y);
+      td = under && under.closest ? under.closest('td[data-r]') : null;
+      if (td && !SHEET.root.contains(td)) td = null;
+    }
+    td = td || SHEET.root.querySelector('td[data-r="1"][data-c="0"]:not(.merged-in)') || SHEET.root.querySelector('td[data-r]:not(.merged-in)');
+    if (!td) return;
+    td.focus({ preventScroll: true });
+    const range = document.createRange();
+    range.selectNodeContents(td);
+    range.collapse(false);
+    const chosen = window.getSelection();
+    chosen.removeAllRanges();
+    chosen.addRange(range);
+  });
 }
 
 function refreshSheet() {

@@ -156,7 +156,15 @@ function shellFitTween() {
     cancelAnimationFrame(FLOW.fitAnim);
     const scroll = $('#scroll');
     const box = scroll.getBoundingClientRect();
-    const anchorY = box.top + box.height * 0.4;
+    let anchorY = box.top + box.height * 0.4;
+    try {
+      const sel = FLOW.editor.state.selection;
+      const dom = sel.node ? FLOW.editor.view.nodeDOM(sel.from) : null;
+      const focusY = dom && dom.getBoundingClientRect ? dom.getBoundingClientRect().top + 20 : FLOW.editor.view.coordsAtPos(sel.from).top;
+      if (focusY > box.top + 10 && focusY < box.bottom - 10) anchorY = focusY;
+    } catch (error) {
+      anchorY = box.top + box.height * 0.4;
+    }
     const local = (anchorY - FLOW.zoomer.getBoundingClientRect().top) / flowZoom();
     const start = performance.now();
     const tick = (time) => {
@@ -219,8 +227,9 @@ function shellPalette() {
     palette.style.animation = 'none';
     const zoom = palette.offsetHeight ? palette.getBoundingClientRect().height / palette.offsetHeight : 1;
     const width = palette.getBoundingClientRect().width;
-    const at = add.getBoundingClientRect();
-    const top = bar.getBoundingClientRect().bottom + 8;
+    const from = FLOW.paletteAnchor && FLOW.paletteAnchor.isConnected && FLOW.paletteAnchor !== add ? FLOW.paletteAnchor : add;
+    const at = from.getBoundingClientRect();
+    const top = from === add ? bar.getBoundingClientRect().bottom + 8 : Math.max(bar.getBoundingClientRect().bottom + 8, Math.min(at.bottom + 8, window.innerHeight - 380));
     const left = Math.max(8, Math.min(window.innerWidth - width - 8, at.left));
     palette.classList.add('dropped');
     palette.style.left = `${left / zoom}px`;
@@ -239,6 +248,20 @@ function shellPalette() {
     palette.style.animation = '';
   };
   new MutationObserver(place).observe(palette, { attributes: true, attributeFilter: ['hidden'] });
+  new MutationObserver(() => {
+    if (!palette.hidden || FLOW.betweenAt == null) return;
+    const at = FLOW.betweenAt;
+    FLOW.betweenAt = null;
+    setTimeout(() => {
+      if (!FLOW.editor || FLOW.slash || document.querySelector('.fpick-list, .finput, .src-box')) return;
+      const node = FLOW.editor.state.doc.nodeAt(at);
+      const { from } = FLOW.editor.state.selection;
+      if (!node || node.type.name !== 'paragraph' || node.content.size || from !== at + 1) return;
+      const tr = FLOW.editor.state.tr.delete(at, at + node.nodeSize).setMeta('addToHistory', false);
+      FLOW.editor.view.dispatch(tr.setSelection(TT.TextSelection.near(tr.doc.resolve(Math.max(0, at - 1)), -1)));
+    }, 60);
+  }).observe(palette, { attributes: true, attributeFilter: ['hidden'] });
+  palette.addEventListener('replace', place);
   window.addEventListener('resize', place);
 }
 
@@ -325,6 +348,12 @@ function shellBetween() {
     const list = blocks();
     const sheet = FLOW.sheet && FLOW.sheet.getBoundingClientRect();
     if (!sheet || x < sheet.left || x > sheet.right) return hide();
+    const busy = [...document.querySelectorAll('.fb-bar, .flow-handle, .fcap-edit')].some((el) => {
+      if (!el.offsetParent || getComputedStyle(el).opacity === '0' || getComputedStyle(el).visibility === 'hidden') return false;
+      const r = el.getBoundingClientRect();
+      return r.width && y >= r.top - 6 && y <= r.bottom + 6 && x >= r.left - 6 && x <= r.right + 6;
+    });
+    if (busy) return hide();
     for (let i = 0; i < list.length - 1; i += 1) {
       const a = list[i].getBoundingClientRect();
       const b = list[i + 1].getBoundingClientRect();
@@ -365,8 +394,10 @@ function shellBetween() {
       if (at === null && view.nodeDOM(offset) === spot) at = offset;
     });
     if (at === null) return;
-    const tr = state.tr.insert(at, state.schema.nodes.paragraph.create());
+    const blank = state.schema.nodes.paragraph.create();
+    const tr = state.tr.insert(at, blank);
     view.dispatch(tr.setSelection(TT.TextSelection.create(tr.doc, at + 1)));
+    FLOW.betweenAt = at;
     view.dom.focus({ preventScroll: true });
     const anchor = plus.querySelector('.flow-between-dot');
     requestAnimationFrame(() => {

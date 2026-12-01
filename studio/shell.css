@@ -259,10 +259,15 @@ html.flow-mode:has(#outline:not([hidden])) #statusPill {
   }
 }
 
-.help-card {
-  max-height: calc(100vh - 48px);
+.keys-card.help-card {
+  max-height: calc(100vh / var(--ui) - 48px);
   margin: 24px auto;
   overflow: auto;
+}
+
+.keys-card.help-card .help-list {
+  max-height: none;
+  overflow: visible;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -308,8 +313,9 @@ html.kbd :is(button, a, summary, select, [role='button'], [tabindex]:not([tabind
   outline-offset: 2px !important;
 }
 
-html.kbd .ProseMirror:focus-visible,
-html.kbd .flow-doc:focus-visible {
+html.kbd .ProseMirror[contenteditable]:not([tabindex='-1']):focus-visible,
+html.kbd [contenteditable='true'][tabindex]:not([tabindex='-1']):focus-visible,
+html.kbd .flow-doc:not([tabindex='-1']):focus-visible {
   outline: none !important;
 }
 
@@ -842,6 +848,55 @@ html.kbd .flow-doc:focus-visible {
   background: rgb(var(--accent-rgb) / 0.07);
 }
 
+.fcite-item {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.fcite-item .fcite-source,
+.fcite-item .fcite-page {
+  grid-column: 1;
+}
+
+.fcite-drop {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.fcite-drop:hover {
+  background: rgb(220 38 38 / 0.08);
+  color: var(--danger);
+}
+
+.fcite-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--deep);
+  font: 600 12.5px/1 inherit;
+  cursor: pointer;
+}
+
+.fcite-more:hover {
+  background: rgb(var(--accent-rgb) / 0.08);
+}
+
 .fcite-remove {
   display: inline-flex;
   align-items: center;
@@ -953,6 +1008,10 @@ html.kbd .flow-doc:focus-visible {
 
 .flow-between.on {
   opacity: 1;
+  pointer-events: none;
+}
+
+.flow-between.on .flow-between-dot {
   pointer-events: auto;
 }
 
@@ -993,7 +1052,7 @@ html.kbd .flow-doc:focus-visible {
   transform: scale(1);
 }
 
-.flow-between:hover .flow-between-dot {
+.flow-between .flow-between-dot:hover {
   transform: scale(1.12);
 }
 

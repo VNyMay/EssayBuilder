@@ -167,7 +167,27 @@ function histRender(segments) {
   let inside = false;
   let prose = false;
   const labels = (typeof S !== 'undefined' && S.labels) || {};
-  const friendly = (value) => value.replace(/@(fig|tbl|eq|code|sec|def|thm|lem|prop|cor|ex|rem):([A-Za-z][\w-]*)/g, (whole, kind, id) => labels[`${kind}:${id}`] || whole);
+  const sources = (typeof S !== 'undefined' && S.sources) || {};
+  const cites = (typeof S !== 'undefined' && S.cites) || {};
+  const nameOf = (key) => String((sources[key] && (sources[key].label || sources[key].title)) || sources[key] || key);
+  const friendly = (value) => value
+    .replace(/\$\$[\s\S]*?\$\$(\s*\{[^{}]*\})?/g, '[Equation]')
+    .replace(/\^\[([^\]]*)\]/g, (whole, note) => ` [note: ${note.trim()}]`)
+    .replace(/\*\*(?=\S)([^*]+?)\*\*/g, '$1')
+    .replace(/(^|[^\w*])\*(?=[^\s*])([^*]+?)\*(?![\w*])/g, '$1$2')
+    .replace(/(^|[^\w_])_(?=[^\s_])([^_]+?)_(?![\w_])/g, '$1$2')
+    .replace(/\[(-?@[^\]]+)\]/g, (whole, inner) => cites[whole] || `(${inner.split(';').map((part) => {
+      const found = part.trim().match(/^-?@([^\s,]+)(?:\s*,\s*(.+))?$/);
+      return found ? `${nameOf(found[1])}${found[2] ? `, ${found[2]}` : ''}` : part.trim();
+    }).join('; ')})`)
+    .replace(/@(fig|tbl|eq|code|sec|def|thm|lem|prop|cor|ex|rem):([A-Za-z][\w-]*)/g, (whole, kind, id) => labels[`${kind}:${id}`] || whole)
+    .replace(/(^|[^\w@])@([A-Za-z][\w-]*\d[\w-]*)(?: ?\[([^\]]+)\])?/g, (whole, lead, key, page) => (sources[key] ? `${lead}${cites[`@${key}${page ? ` [${page}]` : ''}`] || nameOf(key)}` : whole))
+    .replace(/\[([^\]]+)\]\{[^{}]*\}/g, '$1')
+    .replace(/\[([^\]]+)\]\((?:https?:|mailto:)[^)]*\)/g, '$1')
+    .replace(/\s*\{#[\w:-]+\}/g, '')
+    .replace(/^\s*\|\s*|\s*\|\s*$/g, '')
+    .replace(/\s*\|\s*/g, '   ')
+    .replace(/\s*\{(?:nonumber|notoc|samepage|newpage|unnumbered)(?:\s+(?:nonumber|notoc|samepage|newpage|unnumbered))*\}/g, '');
   histLines(segments).forEach((row) => {
     const text = row.filter((s) => s.t !== '-').map((s) => s.v).join('') || row.map((s) => s.v).join('');
     const bare = text.trim();
@@ -199,6 +219,13 @@ function histRender(segments) {
         }
         line.classList.add('hv-fence');
       }
+    } else if (/^\|?[\s:|-]*-[\s:|-]*\|?$/.test(bare) && bare.startsWith('|')) {
+      return;
+    } else if (!inside && /^Table\s*:/i.test(bare) && !changed) {
+      line.classList.add('hv-cap');
+      line.append(friendly(bare.replace(/^Table\s*:\s*/i, '')));
+      page.append(line);
+      return;
     } else if (inside && /^(caption|title)\s*:/i.test(bare) && !changed) {
       line.classList.add('hv-cap');
       line.append(bare.replace(/^(caption|title)\s*:\s*/i, ''));
@@ -217,6 +244,18 @@ function histRender(segments) {
         strip -= cut;
         return s.v.length > 0;
       });
+    } else if (!inside && /^(>\s?|[-*+]\s+|\d+[.)]\s+)/.test(bare)) {
+      const lead = text.match(/^\s*(>\s?|[-*+]\s+|\d+[.)]\s+)/)[0];
+      line.classList.add(lead.trim().startsWith('>') ? 'hv-quote' : 'hv-item');
+      let strip = lead.length;
+      parts = row.map((s) => ({ ...s })).filter((s) => {
+        if (strip <= 0 || s.t === '-') return true;
+        const cut = Math.min(strip, s.v.length);
+        s.v = s.v.slice(cut);
+        strip -= cut;
+        return s.v.length > 0;
+      });
+      if (!lead.trim().startsWith('>')) parts.unshift({ t: '=', v: /^\d/.test(lead.trim()) ? `${lead.trim()} ` : '• ' });
     } else if (/^(%%|\/\/)/.test(bare)) {
       line.classList.add('hv-note');
     } else if (/^\$\$/.test(bare) || (inside && /^[a-z][\w-]*:\s/.test(bare))) {
@@ -535,8 +574,8 @@ async function histShow() {
     }
     bar.append(
       h('span', { class: 'hv-grow' }),
-      h('button', { type: 'button', class: 'pill ghost', html: `${icon('copy', 15)}<span>Make a copy</span>`, onclick: () => histCopy(item) }),
-      h('button', { type: 'button', class: 'pill solid', html: `${icon('undo', 15)}<span>Restore this version</span>`, onclick: () => histRestore(item) }),
+      h('button', { type: 'button', class: 'pill ghost', html: `${icon('copy', 15)}<span>Copy</span>`, title: 'Open this version as a separate essay', onclick: () => histCopy(item) }),
+      h('button', { type: 'button', class: 'pill solid', html: `${icon('undo', 15)}<span>Restore</span>`, title: text === S.source ? 'This version is the same as now' : 'Go back to this version', disabled: text === S.source, onclick: () => histRestore(item) }),
     );
   }
   const scroller = h('div', { class: 'hv-scroll' }, histRender(segments));
@@ -585,7 +624,7 @@ async function histLoad(versions) {
       items.shift();
     }
   }
-  if (!items.length || !items[0].current) items.unshift({ name: '', current: true, time: Date.now() / 1000, words: histWordsOf(S.source), added: 0, removed: 0 });
+  if (!items.length || !items[0].current) items.unshift({ name: '', current: true, time: Date.now() / 1000, words: Number(S.words) || histWordsOf(S.source), added: 0, removed: 0 });
   HIST.items = items;
   if (!HIST.items.some((one) => (one.name || 'current') === HIST.picked)) {
     const older = HIST.items.find((one) => !one.current);

@@ -84,7 +84,17 @@ function duplicatePages(index) {
   const groups = pageGroups();
   if (!groups[index]) return;
   const { head, texts } = groupTexts(groups);
-  texts.splice(index + 1, 0, { lines: [...texts[index].lines], hard: texts[index].hard });
+  const used = new Set([...String(S.source).matchAll(/^\s*id\s*:\s*(\S+)\s*$/gim)].map((match) => match[1]));
+  const lines = texts[index].lines.map((line) => {
+    const found = line.match(/^(\s*id\s*:\s*)(\S+)\s*$/i);
+    if (!found) return line;
+    const base = found[2].replace(/-\d+$/, '');
+    let n = 2;
+    while (used.has(`${base}-${n}`)) n += 1;
+    used.add(`${base}-${n}`);
+    return `${found[1]}${base}-${n}`;
+  });
+  texts.splice(index + 1, 0, { lines, hard: texts[index].hard });
   unpickPage();
   S.arrivePage = groups[index].last + 1;
   restoreSource(writeGroups(head, texts));

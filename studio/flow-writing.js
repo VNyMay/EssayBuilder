@@ -1,23 +1,55 @@
+function flowGuessWords(node) {
+  if (node.type.name === 'figureBlock') return 0;
+  let text = '';
+  node.descendants((child) => {
+    if (child.type.name === 'chip') {
+      if (child.attrs.kind === 'math') text += ' x ';
+      return false;
+    }
+    if (child.isText) text += child.text;
+    else if (child.isBlock) text += ' ';
+    return true;
+  });
+  return (text.match(/\d{1,3}(?:,\d{3})+(?:\.\d+)?(?![\d,])|[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu) || []).length;
+}
+
 function flowSections() {
   const doc = FLOW.editor.state.doc;
   const numbers = new Map(flowHeadingNumbers(doc).map((item) => [item.pos - 1, item.text]));
   const out = [];
+  const own = [];
   doc.forEach((node, offset) => {
-    if (node.type.name === 'heading') out.push({ level: node.attrs.level, text: node.textContent.trim() || 'Untitled', offset, size: node.nodeSize, number: numbers.get(offset) || '', words: 0 });
-    else if (out.length) {
-      const text = node.type.name === 'figureBlock' ? '' : node.textContent;
-      out[out.length - 1].words += (text.match(/[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu) || []).length;
-    }
+    if (node.type.name === 'heading') {
+      out.push({ level: node.attrs.level, text: node.textContent.trim() || 'Untitled', offset, size: node.nodeSize, number: numbers.get(offset) || '', words: 0 });
+      own.push(flowGuessWords(node));
+    } else if (out.length) own[own.length - 1] += flowGuessWords(node);
   });
+  const exact = (S.sectionWords || []).slice();
+  const clean = (value) => String(value).toLowerCase().replace(/\s+/g, ' ').trim();
+  let cursor = 0;
   out.forEach((item, index) => {
     let end = doc.content.size;
-    for (let j = index + 1; j < out.length; j += 1) {
+    let guess = own[index];
+    let j = index + 1;
+    for (; j < out.length; j += 1) {
       if (out[j].level <= item.level) {
         end = out[j].offset;
         break;
       }
+      guess += own[j];
     }
     item.end = end;
+    item.words = guess;
+    item.exact = false;
+    for (let k = cursor; k < exact.length; k += 1) {
+      if (exact[k][0] === item.level && clean(exact[k][1]) === clean(item.text)) {
+        item.words = exact[k][2];
+        item.exact = true;
+        item.out = exact[k][3] === false;
+        cursor = k + 1;
+        break;
+      }
+    }
   });
   return out;
 }
@@ -35,9 +67,9 @@ function flowOutline() {
     row.append(
       h('span', { class: 'ol-num', text: item.number }),
       h('span', { class: 'ol-text', text: item.text }),
-      h('span', { class: 'ol-words', text: item.words ? item.words.toLocaleString() : '' }),
+      h('span', { class: `ol-words${item.exact ? '' : ' guess'}${item.out ? ' out' : ''}`, text: item.words.toLocaleString() }),
     );
-    row.title = `${item.text} · ${item.words.toLocaleString()} words`;
+    row.title = `${item.text}: ${item.words.toLocaleString()} ${item.words === 1 ? 'word' : 'words'}${item.level === 1 && items.some((other, j) => j > index && other.level > 1 && other.offset < item.end) ? ', including its sub-headings' : ''}${item.out ? '. Not in the word count' : ''}`;
     row.addEventListener('click', () => {
       const dom = FLOW.editor.view.nodeDOM(item.offset);
       const scroll = $('#scroll');
@@ -52,20 +84,27 @@ function flowOutline() {
     });
     row.addEventListener('dragend', () => {
       row.classList.remove('dragging');
-      list.querySelectorAll('.drop-above').forEach((node) => node.classList.remove('drop-above'));
+      list.querySelectorAll('.drop-above, .drop-below').forEach((node) => node.classList.remove('drop-above', 'drop-below'));
     });
+    const lower = (event) => {
+      const box = row.getBoundingClientRect();
+      return event.clientY > box.top + box.height / 2;
+    };
     row.addEventListener('dragover', (event) => {
       if (FLOW.dragSection == null) return;
       event.preventDefault();
-      list.querySelectorAll('.drop-above').forEach((node) => node.classList.remove('drop-above'));
-      row.classList.add('drop-above');
+      list.querySelectorAll('.drop-above, .drop-below').forEach((node) => node.classList.remove('drop-above', 'drop-below'));
+      row.classList.add(lower(event) ? 'drop-below' : 'drop-above');
     });
     row.addEventListener('drop', (event) => {
       event.preventDefault();
       const from = FLOW.dragSection;
       FLOW.dragSection = null;
+      const below = lower(event);
+      list.querySelectorAll('.drop-above, .drop-below').forEach((node) => node.classList.remove('drop-above', 'drop-below'));
       if (from == null || from === index) return;
-      flowMoveSection(items[from], items[index].offset);
+      const next = items.slice(index + 1).find((other) => other.level <= items[index].level);
+      flowMoveSection(items[from], below ? (next ? next.offset : FLOW.editor.state.doc.content.size) : items[index].offset);
     });
     list.append(row);
   });
@@ -86,9 +125,11 @@ function flowOutline() {
   list.append(tail);
   if (!items.length) list.append(h('div', { class: 'empty', text: 'No headings yet' }));
   const total = items.reduce((sum, item) => sum + item.words, 0);
+  const counted = Number(S.words) || 0;
   box.replaceChildren(
     h('div', { class: 'outline-head' }, h('span', { text: 'Outline' }), h('button', { class: 'round', html: icon('close', 14), title: 'Close', onclick: toggleOutline })),
     list,
+    items.length ? h('div', { class: 'ol-total', title: 'Words counted for the word limit: main text only, like the IB' }, h('span', { text: 'Counted words' }), h('span', { text: counted.toLocaleString() })) : '',
   );
   if (total) list.title = '';
   flowOutlineActive();
@@ -128,7 +169,13 @@ function flowOutlineActive() {
   const items = flowSections();
   const top = $('#scroll').getBoundingClientRect().top + 120;
   let active = 0;
+  const caret = FLOW.editor.state.selection.from;
+  const typing = FLOW.editor.view.hasFocus() && Date.now() - (FLOW.scrolledAt || 0) > 400;
   items.forEach((item, index) => {
+    if (typing) {
+      if (item.offset < caret) active = index;
+      return;
+    }
     const dom = FLOW.editor.view.nodeDOM(item.offset);
     if (dom && dom.getBoundingClientRect().top <= top) active = index;
   });
@@ -148,7 +195,6 @@ function flowFocusMode(on) {
     }
     flowFocusPaint();
     FLOW.editor.commands.focus();
-    toast('Focus mode. Esc to exit');
   } else {
     FLOW.root && FLOW.root.querySelectorAll('.focus-now').forEach((node) => node.classList.remove('focus-now'));
   }
@@ -174,7 +220,7 @@ const FLOW_SHORTCUTS = [
     ['# then space', 'Heading'], ['- then space', 'Bullet list'], ['1. then space', 'Numbered list'], ['> then space', 'Quote'],
   ]],
   ['Essay', [
-    ['Ctrl+F', 'Find'], ['Ctrl+H', 'Find and replace'], ['Ctrl+K', 'Search actions'], ['Ctrl+Shift+P', 'Print preview'], ['Ctrl+Shift+F', 'Focus mode'],
+    ['Ctrl+F', 'Find'], ['Ctrl+H', 'Find and replace'], ['Ctrl+K', 'Add a link'], ['Ctrl+Shift+K', 'Search actions'], ['Ctrl+Shift+P', 'Print preview'], ['Ctrl+Shift+F', 'Focus mode'],
     ['Ctrl+= / Ctrl+−', 'Zoom in / out'], ['Ctrl+/', 'Shortcuts'],
   ]],
 ];
@@ -344,6 +390,14 @@ function flowStats() {
 
 const FLOW_TOUR_VISUAL = ['chart', 'table', 'pipetable', 'figure', 'figures', 'image', 'timeline', 'flow', 'map'].map((kind) => `.fb[data-kind="${kind}"]`).join(', ');
 
+function flowTourVisual() {
+  for (const kind of ['chart', 'table', 'pipetable']) {
+    const dom = FLOW.root && FLOW.root.querySelector(`.fb[data-kind="${kind}"]`);
+    if (dom) return dom;
+  }
+  return FLOW.root ? FLOW.root.querySelector(FLOW_TOUR_VISUAL) : null;
+}
+
 const FLOW_TOUR = [
   {
     title: 'This is Essay Builder',
@@ -361,7 +415,7 @@ const FLOW_TOUR = [
     text: 'Press Add, or type / on an empty line. Charts, tables, maps, equations and many more.',
     show: () => reveal($('#palette')),
     hide: () => conceal($('#palette')),
-    points: [() => $('#fbar .fpick.addmenu'), () => [...document.querySelectorAll('#palette .palette-grid button')].find((tile) => tile.title === 'Chart')],
+    points: [() => $('#fbar .fpick.addmenu'), () => $('#palette')],
   },
   {
     title: 'Cite and refer',
@@ -369,11 +423,11 @@ const FLOW_TOUR = [
     points: [() => $('#fbar .fpick.addmenu')],
   },
   {
-    title: 'Change a chart or table',
+    title: 'Change a chart, table or picture',
     text: 'Click it to edit. Tables are edited right on the page.',
-    needs: () => Boolean(FLOW.root.querySelector(FLOW_TOUR_VISUAL)),
+    needs: () => Boolean(flowTourVisual()),
     show: () => {
-      const dom = FLOW.root.querySelector(FLOW_TOUR_VISUAL);
+      const dom = flowTourVisual();
       if (!dom) return;
       const scroll = $('#scroll');
       scroll.scrollTop += dom.getBoundingClientRect().top - scroll.getBoundingClientRect().top - 160;
@@ -405,3 +459,25 @@ const FLOW_TOUR = [
   { title: 'Write or preview', text: 'Preview shows your essay exactly as the PDF. Press Write to keep editing.', points: [() => $('.view-switch')] },
   { title: 'Hand it in', text: 'It saves by itself as you go. Export when you are ready.', points: [() => $('#export')] },
 ];
+
+function flowDuckSoon() {
+  clearTimeout(FLOW.duckTimer);
+  FLOW.duckTimer = setTimeout(flowDuckPills, 140);
+}
+
+function flowDuckPills() {
+  if (!FLOW.on || !FLOW.editor) return;
+  let caret = null;
+  try {
+    caret = FLOW.editor.view.hasFocus() ? FLOW.editor.view.coordsAtPos(FLOW.editor.state.selection.head) : null;
+  } catch (error) {
+    caret = null;
+  }
+  ['statusPill', 'dock'].forEach((id) => {
+    const pill = document.getElementById(id);
+    if (!pill) return;
+    const box = pill.getBoundingClientRect();
+    const hit = caret && caret.bottom + 18 > box.top && caret.top - 18 < box.bottom && caret.right + 40 > box.left && caret.left - 40 < box.right;
+    pill.classList.toggle('ducked', Boolean(hit));
+  });
+}
