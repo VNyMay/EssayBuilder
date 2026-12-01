@@ -310,7 +310,8 @@ function flowHook() {
   const baseCloseSheet = closeSheet;
   closeSheet = function () {
     const uid = SHEET.range && SHEET.range.uid;
-    const inside = Boolean(SHEET.root && SHEET.root.contains(document.activeElement));
+    const active = document.activeElement;
+    const inside = Boolean(SHEET.root && (!active || active === document.body || SHEET.root.contains(active)));
     baseCloseSheet();
     if (FLOW.root) FLOW.root.querySelectorAll('.fb.sheeting').forEach((node) => node.classList.remove('sheeting'));
     if (!FLOW.on || !FLOW.editor || !uid || !inside) return;

@@ -821,12 +821,11 @@ def test_escape_from_a_table_lets_you_cut_it(app):
     app.caret_to_paragraph("Newcomen")
     app.js("flowInsertTemplate(TEMPLATES.find((t) => t.id === 'table'))")
     app.wait("!!SHEET.root && document.querySelectorAll('.sheet-table td[data-r]').length > 3", 15, "the table editor")
-    app.js("document.querySelector('.sheet-table td[data-r=\"1\"][data-c=\"0\"]').focus()")
     tables = lambda: app.js("(() => { let n = 0; FLOW.editor.state.doc.forEach((node) => { if (node.type.name === 'figureBlock' && node.attrs.kind === 'table') n += 1; }); return n; })()")
     before = tables()
     app.browser.key("Escape")
     app.wait("!SHEET.root", 5, "the table editor to close")
-    check(app.js("FLOW.editor.view.hasFocus() && FLOW.editor.state.selection.node && FLOW.editor.state.selection.node.type.name === 'figureBlock'"), "after Escape the table should be selected with the caret on the page")
+    app.wait("FLOW.editor.view.hasFocus() && FLOW.editor.state.selection.node && FLOW.editor.state.selection.node.type.name === 'figureBlock'", 3, "the table to be selected with the caret on the page after Escape")
     base = {"key": "x", "code": "KeyX", "modifiers": 2, "windowsVirtualKeyCode": 88, "nativeVirtualKeyCode": 88, "commands": ["cut"]}
     app.browser.send("Input.dispatchKeyEvent", dict(base, type="rawKeyDown"))
     app.browser.send("Input.dispatchKeyEvent", dict(base, type="keyUp"))
