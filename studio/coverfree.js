@@ -824,7 +824,7 @@ const CV_TEMPLATES = [
 
 function cvApplyTemplate(template) {
   cvSnapshot();
-  CV.boxes = template.boxes();
+  CV.boxes = typeof cvKeepContent === 'function' ? cvKeepContent(template.boxes()) : template.boxes();
   CV.sel = -1;
   cvSave();
   cvDraw();

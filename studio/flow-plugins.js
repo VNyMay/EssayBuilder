@@ -417,6 +417,13 @@ function flowMount() {
   (document.getElementById('bar') || document.body.lastChild).after(FLOW.bar);
   flowHandleMount();
   ['keydown', 'copy', 'cut', 'paste'].forEach((name) => FLOW.root.addEventListener(name, (event) => {
+    if (name === 'keydown' && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'z' && S.restored && S.restored.after === S.source && !FLOW.editor.can().undo()) {
+      event.preventDefault();
+      const back = S.restored.before;
+      restoreSource(back);
+      S.restored = null;
+      toast('Restore undone');
+    }
     if (name === 'keydown' && event.key === 'Escape') {
       if (FLOW.slash) flowSlashClose();
       else if (FLOW.pop) flowPopClose();

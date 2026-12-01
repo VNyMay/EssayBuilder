@@ -56,6 +56,33 @@ const CV_PRESETS = {
 
 let cvFrame = null;
 
+function cvKeepContent(boxes) {
+  const texts = boxes.filter((box) => box.kind === 'text');
+  const title = headerValue('title');
+  const question = headerValue('question');
+  if (question && title && question.trim() !== title.trim() && !texts.some((box) => box.text.includes('{question}'))) {
+    const main = texts.find((box) => box.text === '{title}');
+    if (main) {
+      const below = Math.min(72, Number(main.p.y) + (Number(main.p.h) || 14) + 6);
+      boxes.push(cvTextBox('{question}', { x: main.p.x, y: String(below), w: main.p.w, size: '14', italic: '1', align: main.p.align || 'center', color: '#3d3d38' }));
+    }
+  }
+  const head = String(S.source || '').split(/\n---/)[0];
+  const lines = [...head.matchAll(/^cover-line\s*:\s*(.+)$/gim)].map((match) => match[1].trim()).filter(Boolean);
+  const labels = { candidate: 'Candidate number: {candidate}', supervisor: 'Supervisor: {supervisor}' };
+  const fields = ['author', 'candidate', 'school', 'supervisor', 'session', 'course', 'date'].filter((key) => headerValue(key)).map((key) => labels[key] || `{${key}}`);
+  const extra = lines.filter((line) => !(headerValue('session') && /^session\s*:/i.test(line)));
+  const bottom = texts.find((box) => box.text.includes('{author}'));
+  if (bottom) {
+    const join = bottom.text.includes('    ') && !bottom.text.includes('\n') ? '    ' : '\n';
+    const parts = [...fields, ...extra, ...(bottom.text.includes('{words}') ? ['Word count: {words}'] : [])];
+    if (parts.length) bottom.text = parts.join(join);
+  } else if (fields.length || extra.length) {
+    boxes.push(cvTextBox([...fields, ...extra].join('\n'), { x: '20', y: '74', w: '60', size: '12', line: '1.6' }));
+  }
+  return boxes;
+}
+
 function cvInk() {
   return headerValue('cover-color') || S.settings.accent || '#1f4e79';
 }
@@ -108,10 +135,10 @@ function cvEnterPage(style) {
   CV.pageIndex = 0;
   cvLoad();
   if (style && CV_PRESETS[style]) {
-    CV.boxes = CV_PRESETS[style](cvInk());
+    CV.boxes = cvKeepContent(CV_PRESETS[style](cvInk()));
     if (style === 'image' || style === 'banner' || style === 'split') setHeader('cover-color', '');
   } else if (!CV.boxes.length && !headerValue('cover-box')) {
-    CV.boxes = CV_PRESETS.classic(cvInk());
+    CV.boxes = cvKeepContent(CV_PRESETS.classic(cvInk()));
   }
   if (headerValue('cover-style') !== 'free') setHeader('cover-style', 'free');
   if (/^(no|off|false)$/i.test(headerValue('cover'))) setHeader('cover', 'yes');
@@ -213,7 +240,7 @@ function cvTools() {
     html: `${icon('swot', 18)}<span>Layouts</span>`,
     onclick: () => showMenu(layouts, Object.keys(CV_PRESETS).map((key) => ({ value: key, label: { classic: 'IB standard', formal: 'Formal', modern: 'Modern', minimal: 'Minimal', banner: 'Banner', split: 'Split', image: 'Photo' }[key] })), '', (value) => {
       cvSnapshot();
-      CV.boxes = CV_PRESETS[value](cvInk());
+      CV.boxes = cvKeepContent(CV_PRESETS[value](cvInk()));
       CV.sel = -1;
       cvSave();
       cvDrawPage();

@@ -847,6 +847,41 @@ def test_preview_switch_stays_put_and_typing_is_kept(app):
     check("QZ" in app.js("S.source"), "letters typed in Preview should land in the essay")
 
 
+def test_customised_cover_keeps_everything(app):
+    from lib.parse import compile_text
+
+    app.fresh()
+    app.js("setHeader('cover-style', 'banner')")
+    app.settled()
+    app.js("openCoverFree('banner')")
+    app.wait("!!CV.root", 10, "the cover designer")
+    source = app.js("S.source")
+    app.js("coverDesignerClose()")
+    check("cover-style: free" in source and "cover-box:" in source, "customising should switch to a free layout")
+    _, head, body, _, _ = compile_text(app.essay, source, True)
+    cover = body.split("</section>")[0]
+    for text in ("To what extent was steam power", "Candidate number: 000000", "May 2027 session", "Steam Power and the Growth"):
+        check(text in cover, f"the customised cover lost: {text}")
+
+
+def test_undo_after_restore_brings_everything_back(app):
+    app.fresh()
+    original = app.js("S.source")
+    app.js("setHeader('font', 'Georgia'); setHeader('margin', '30')")
+    app.settled()
+    app.caret_to_paragraph("Early mechanised")
+    for char in " Zebra":
+        app.browser.press_text(char)
+    app.settled()
+    before = app.js("S.source")
+    app.js(f"restoreSource({json.dumps(original)})")
+    app.settled()
+    app.caret_to_paragraph("This matters")
+    app.browser.key("z", 2)
+    app.settled()
+    check(app.js("S.source") == before, "Ctrl+Z after a restore should bring back the text and the settings together")
+
+
 def test_find_starts_at_the_caret(app):
     app.fresh()
     app.caret_to_paragraph("The consequence was")
@@ -1935,6 +1970,8 @@ APP_TESTS = [
     test_merge_table_cells,
     test_escape_from_a_table_lets_you_cut_it,
     test_preview_switch_stays_put_and_typing_is_kept,
+    test_customised_cover_keeps_everything,
+    test_undo_after_restore_brings_everything_back,
     test_find_starts_at_the_caret,
     test_home_rename_delete_undo_and_search,
     test_rename_right_after_leaving_keeps_the_picture,

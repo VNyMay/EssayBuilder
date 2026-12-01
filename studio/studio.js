@@ -2033,6 +2033,7 @@ function openVersions() {
 
 function restoreSource(text) {
   commitHistory();
+  S.restored = { before: S.source, after: text };
   S.source = text;
   commitHistory();
   closeEditor(true);
@@ -2043,6 +2044,10 @@ function restoreSource(text) {
   placeOverlays();
   document.querySelectorAll('.hit').forEach((node) => node.remove());
   schedule(0);
+  if (typeof FLOW !== 'undefined' && FLOW.on && FLOW.editor && typeof tabsReload === 'function') {
+    TABS.states = {};
+    tabsReload();
+  }
 }
 
 function closeSettings() {
