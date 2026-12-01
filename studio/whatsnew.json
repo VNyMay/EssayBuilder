@@ -1,37 +1,29 @@
 {
-  "version": "1.3.3",
+  "version": "2.0.0",
   "items": [
     [
-      "Your work is safer",
-      "Fixed rare cases where switching essays quickly, pressing Backspace next to a figure or editing the Sources box could change the wrong text. No more false \"changed somewhere else\" messages."
+      "Document tabs",
+      "Keep notes, drafts and research in their own tabs, like Google Docs. You choose which tabs print."
     ],
     [
-      "Word counts you can trust",
-      "Exact counts for every section in the outline, optional counts on the contents page, and a switch on any heading to leave it out. Titles, appendices and references never count, and 1,000,000 is one word."
+      "Pages you can trust",
+      "Write view lines up with the PDF page for page, even with Windows animations turned off."
     ],
     [
-      "Faster to use",
-      "Type any font size, add any block in one click, and tick heading options without the menu closing. Typing is about twice as smooth on older laptops."
+      "Science-ready",
+      "Type cm^3 or dm^-3 and get real superscripts. Superscripts no longer double after reopening an essay."
     ],
     [
-      "Better citations",
-      "Put two sources in one bracket, link any table or figure with @, and organisations like a ministry count as authors. A source you were typing is kept if the box closes."
+      "Better Word files",
+      "The cover fills the whole page and every contents entry has its page number."
     ],
     [
-      "Lab reports that come out right",
-      "Two-row table headers, charts that plot your means with error bars, numbers that stay with their units, and chart points that are never cut off."
+      "Smoother editing",
+      "Replace All reaches captions and tables, pasted charts get their own label, Ctrl+Z after a restore brings everything back, and there is a line spacing setting."
     ],
     [
-      "Write view matches the PDF",
-      "Headings, bullets and equations sit on the same page as in the PDF, and nothing floats between pages any more."
-    ],
-    [
-      "A calmer screen",
-      "A status bar at the bottom replaces the floating pills in Write and Preview, block buttons sit in the margin, and dark themes are easier to read."
-    ],
-    [
-      "Home and versions",
-      "Rename, copy or delete essays from the home screen with undo, and read old versions as formatted text."
+      "Exact word counts",
+      "The count no longer changes when you switch citation style."
     ]
   ]
 }
