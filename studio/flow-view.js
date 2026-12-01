@@ -61,7 +61,7 @@ function flowRemember() {
     }
     const all = flowWhereAll();
     delete all[S.path];
-    all[S.path] = { pos, y, top: scroll.scrollTop };
+    all[S.path] = { pos, y, top: scroll.scrollTop, tab: TABS.index };
     const keys = Object.keys(all);
     keys.slice(0, Math.max(0, keys.length - 40)).forEach((key) => delete all[key]);
     localStorage.setItem('studio.where', JSON.stringify(all));
@@ -151,7 +151,7 @@ function flowFitScale() {
   const panel = shown($('#panel')) || shown(document.getElementById('checkSheet'));
   let side = 0;
   const ui = (typeof UI !== 'undefined' && UI.size) || 1;
-  if (shown($('#outline'))) side += 250 * ui;
+  if (shown($('#outline'))) side += 276 * ui;
   if (panel) side += 350 * ui;
   else if (FLOW.notes && FLOW.notes.length) side += 260;
   return Math.max(0.45, Math.min(1.6, (scroll.clientWidth - 90 - side) / page.w));
@@ -189,7 +189,12 @@ function flowHook() {
     if (FLOW.sheet) FLOW.sheet.classList.remove('paged');
     if (FLOW.front) FLOW.front.replaceChildren();
     S.lastSent = undefined;
+    tabsPick();
+    const repaired = flowFixNested(S.source);
+    const fixing = repaired !== S.source;
+    if (fixing) S.source = repaired;
     flowLoad();
+    if (fixing) setTimeout(() => schedule(300), 400);
     flowNotesLoad();
     FLOW.noteOn = null;
     flowShow(flowWanted());
@@ -236,6 +241,7 @@ function flowHook() {
       openSettings();
       return;
     }
+    tabsShowLine(range.start);
     const entries = FLOW.map.filter(Boolean);
     const entry = entries.find((item) => item.start <= range.start && range.start <= item.end) || entries.find((item) => item.start >= range.start) || entries[entries.length - 1];
     if (!entry) return;
@@ -303,8 +309,17 @@ function flowHook() {
   };
   const baseCloseSheet = closeSheet;
   closeSheet = function () {
+    const uid = SHEET.range && SHEET.range.uid;
+    const active = document.activeElement;
+    const inside = Boolean(SHEET.root && (!active || active === document.body || SHEET.root.contains(active)));
     baseCloseSheet();
     if (FLOW.root) FLOW.root.querySelectorAll('.fb.sheeting').forEach((node) => node.classList.remove('sheeting'));
+    if (!FLOW.on || !FLOW.editor || !uid || !inside) return;
+    let at = null;
+    FLOW.editor.state.doc.forEach((node, offset) => {
+      if (at === null && node.attrs.uid === uid) at = offset;
+    });
+    if (at !== null) FLOW.editor.chain().setNodeSelection(at).focus(null, { scrollIntoView: false }).run();
   };
   const pageTour = TOUR_STEPS.slice();
   const baseTour = startTour;

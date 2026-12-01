@@ -3,8 +3,9 @@ import json
 import re
 from pathlib import Path
 
-STYLES = ("apa", "mla", "harvard", "chicago", "ieee")
-ALIASES = {"chicago-author-date": "chicago", "numeric": "ieee", "cite-them-right": "harvard", "apa7": "apa", "mla9": "mla"}
+STYLES = ("apa", "mla", "harvard", "chicago", "chicago-notes", "ieee")
+NOTE_STYLES = {"chicago-notes"}
+ALIASES = {"chicago-author-date": "chicago", "chicago-notes-bibliography": "chicago-notes", "chicago-nb": "chicago-notes", "notes": "chicago-notes", "footnotes": "chicago-notes", "numeric": "ieee", "cite-them-right": "harvard", "apa7": "apa", "mla9": "mla"}
 MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
 FIELDS = {
     "type", "author", "editor", "year", "date", "month", "day", "title", "container", "journal", "site", "book",
@@ -437,7 +438,93 @@ def ieee_reference(e):
     return f"{lead}<em>{rich(title)}</em>.{edition} {place}{clean(e.get('publisher'))}, {e.year}.".replace("..", ".")
 
 
-REFERENCE = {"apa": apa_reference, "mla": mla_reference, "harvard": harvard_reference, "chicago": chicago_reference, "ieee": ieee_reference}
+def note_names(names, short=False):
+    if not names:
+        return ""
+    if short:
+        out = [clean(n.org) if n.org else clean(n.family) for n in names]
+        if len(out) >= 4:
+            return f"{out[0]} et al."
+        return out[0] if len(out) == 1 else ", ".join(out[:-1]) + (" and " if len(out) == 2 else ", and ") + out[-1]
+    out = [clean(n.org) if n.org else clean(f"{n.given} {n.family}".strip()) for n in names]
+    if len(out) >= 4:
+        return f"{out[0]} et al."
+    return out[0] if len(out) == 1 else ", ".join(out[:-1]) + (" and " if len(out) == 2 else ", and ") + out[-1]
+
+
+def short_title(title):
+    words = re.sub(r"[:.].*$", "", str(title or "")).split()
+    if words and words[0].lower() in {"the", "a", "an"} and len(words) > 4:
+        words = words[1:]
+    return " ".join(words[:4])
+
+
+def chicago_note(e, locator, first):
+    page = locator_text(locator, "chicago") if locator else ""
+    page = f", {page}" if page else ""
+    title = e.get("title")
+    quoted = e.type in {"article", "chapter", "website", "video", "newspaper", "social", "interview", "lecture", "image"}
+    if not first:
+        who = note_names(e.authors, True)
+        short = short_title(title)
+        lead = f"{who}, " if who else ""
+        if quoted and not page:
+            closing = "" if short.endswith(("?", "!")) else "."
+            return f"{lead}“{rich(short)}{closing}”"
+        named = f"“{rich(short)}”" if quoted else f"<em>{rich(short)}</em>"
+        stop = "" if not page and short.endswith(("?", "!")) else "."
+        return f"{lead}{named}{page}{stop}"
+    who = note_names(e.authors)
+    lead = f"{who}, " if who else ""
+    year = e.year or "n.d."
+    link = e.link()
+    tail = f", {clean(link)}" if link and e.type in {"website", "video", "dataset", "social", "newspaper", "ai"} else ""
+    if e.type == "article":
+        volume = f" {clean(e.get('volume'))}" if e.get("volume") else ""
+        issue = f", no. {clean(e.get('issue'))}" if e.get("issue") else ""
+        where = f": {page[2:]}" if page else ""
+        return f"{lead}“{rich(title)},” <em>{clean(e.container())}</em>{volume}{issue} ({year}){where}{tail}."
+    if e.type == "chapter":
+        place = f"{clean(e.get('city'))}: " if e.get("city") else ""
+        return f"{lead}“{rich(title)},” in <em>{clean(e.get('book', 'container'))}</em> ({place}{clean(e.get('publisher'))}, {year}){page}."
+    if e.type in {"website", "video", "ai", "dataset", "image", "social", "lecture", "interview", "newspaper"}:
+        when = date_long(e)
+        site = f", {clean(e.container())}" if e.container() else ""
+        return f"{lead}“{rich(title)}”{site}{f', {when}' if when else ''}{page}{tail}."
+    place = f"{clean(e.get('city'))}: " if e.get("city") else ""
+    publisher = clean(e.get("publisher"))
+    inside = ", ".join(part for part in (f"{place}{publisher}".strip(), year) if part)
+    return f"{lead}<em>{rich(title)}</em> ({inside}){page}."
+
+
+def chicago_notes_reference(e):
+    who = chicago_names(e.authors)
+    year = e.year or "n.d."
+    title = e.get("title")
+    link = e.link()
+    tail = f" {clean(link)}." if link else ""
+    if e.type == "article":
+        volume = f" {clean(e.get('volume'))}" if e.get("volume") else ""
+        issue = f", no. {clean(e.get('issue'))}" if e.get("issue") else ""
+        pages = f": {spans(clean(e.get('pages')))}" if e.get("pages") else ""
+        body = f"“{rich(title)}.” <em>{clean(e.container())}</em>{volume}{issue} ({year}){pages}."
+    elif e.type == "chapter":
+        eds = " and ".join(f"{n.given} {n.family}" for n in e.editors)
+        pages = f", {spans(clean(e.get('pages')))}" if e.get("pages") else ""
+        place = f" {clean(e.get('city'))}:" if e.get("city") else ""
+        body = f"“{rich(title)}.” In <em>{clean(e.get('book', 'container'))}</em>, edited by {clean(eds)}{pages}.{place} {clean(e.get('publisher'))}, {year}."
+    elif e.type in {"website", "video", "ai", "dataset", "image", "social", "lecture", "interview", "newspaper"}:
+        when = date_long(e)
+        body = f"“{rich(title)}.” " + (f"{clean(e.container())}. " if e.container() else "") + (f"{when}." if when else "")
+    else:
+        place = f"{clean(e.get('city'))}: " if e.get("city") else ""
+        stop = "" if str(title or "").rstrip().endswith(("?", "!")) else "."
+        body = f"<em>{rich(title)}</em>{stop} {place}{clean(e.get('publisher'))}, {year}."
+    lead = f"{end(who)} " if who else ""
+    return f"{lead}{body}{tail}".replace("..", ".").replace(" .", ".").replace(": ,", ",").replace("?.", "?").replace("!.", "!").strip()
+
+
+REFERENCE = {"apa": apa_reference, "mla": mla_reference, "harvard": harvard_reference, "chicago": chicago_reference, "chicago-notes": chicago_notes_reference, "ieee": ieee_reference}
 
 
 def family_list(e, short=False):

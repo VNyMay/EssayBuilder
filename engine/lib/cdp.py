@@ -97,11 +97,18 @@ class Session:
         tie_to_app(self.process)
         marker = self.profile / "DevToolsActivePort"
         deadline = time.time() + 15
-        while not marker.exists() and time.time() < deadline:
+        found = []
+        while time.time() < deadline:
+            try:
+                found = marker.read_text(encoding="utf-8").split()
+            except OSError:
+                found = []
+            if len(found) >= 2:
+                break
             time.sleep(0.03)
-        if not marker.exists():
+        if len(found) < 2:
             raise RuntimeError("Chrome did not start")
-        port, path = marker.read_text(encoding="utf-8").split()[:2]
+        port, path = found[:2]
         self.socket = connect(f"ws://127.0.0.1:{port}{path}", max_size=None, open_timeout=10)
         created = self.send("Target.createTarget", {"url": "about:blank"}, session=False)
         attached = self.send(

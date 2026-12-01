@@ -294,7 +294,9 @@ function renderIssues() {
   const check = $('#checkBtn');
   if (!check) return;
   let count = check.querySelector('.check-alert');
-  if (!errors) {
+  const fresh = typeof CHECK !== 'undefined' && CHECK.data && CHECK.data.findings && CHECK.seenSource === S.source ? CHECK.data.findings.filter((item) => item.level === 'error').length : 0;
+  const shown = Math.max(errors, fresh);
+  if (!shown) {
     if (count) count.remove();
     return;
   }
@@ -302,8 +304,8 @@ function renderIssues() {
     count = h('span', { class: 'check-alert' });
     check.append(count);
   }
-  count.textContent = String(errors);
-  count.title = `${errors} ${errors === 1 ? 'problem' : 'problems'} to fix before you can export`;
+  count.textContent = String(shown);
+  count.title = errors ? `${shown} to fix. ${errors} ${errors === 1 ? 'stops' : 'stop'} you exporting` : `${shown} to fix`;
 }
 
 function loadImage(url) {
@@ -1827,8 +1829,10 @@ function genericEditor(container, model, schema, exclude, withBody) {
 const SETTING_FIELDS = [
   { key: 'title', label: 'Title', spec: 't' },
   { key: 'subject', label: 'Subject', spec: 't' },
+  { key: 'language', label: 'Language', spec: [{ value: '', label: 'English' }, { value: 'fr', label: 'Français' }, { value: 'es', label: 'Español' }, { value: 'de', label: 'Deutsch' }, { value: 'it', label: 'Italiano' }, { value: 'pt', label: 'Português' }, { value: 'nl', label: 'Nederlands' }, { value: 'ar', label: 'العربية' }, { value: 'zh', label: '中文' }, { value: 'ja', label: '日本語' }, { value: 'ko', label: '한국어' }, { value: 'ru', label: 'Русский' }, { value: 'hi', label: 'हिन्दी' }, { value: 'tr', label: 'Türkçe' }] },
   { key: 'font', label: 'Font', spec: 'font' },
   { key: 'font-size', label: 'Font size', num: ['10', '10.5', '11', '11.5', '12', '13', '14', '16', '18'], min: 6, max: 40, empty: '11' },
+  { key: 'line-spacing', label: 'Line spacing', num: [{ value: '', label: 'Automatic' }, ...['1', '1.15', '1.5', '2'].map((v) => ({ value: v, label: v === '2' ? 'Double' : v === '1' ? 'Single' : v }))], min: 1, max: 3, empty: 'Automatic' },
   { key: 'paper', label: 'Paper', spec: ['A4', 'Letter', 'A5', 'Legal'] },
   { key: 'margins', label: 'Margins (mm)', spec: 't' },
   { key: 'accent', label: 'Accent', spec: 'c' },
@@ -1853,11 +1857,11 @@ const SETTING_FIELDS = [
   { key: 'list-of-figures', label: 'List of figures', spec: 'y', off: true },
   { key: 'list-of-tables', label: 'List of tables', spec: 'y', off: true },
   { group: 'References' },
-  { key: 'citations', label: 'Citation style', spec: [{ value: 'apa', label: 'APA 7' }, { value: 'mla', label: 'MLA 9' }, { value: 'harvard', label: 'Harvard' }, { value: 'chicago', label: 'Chicago' }, { value: 'ieee', label: 'IEEE' }] },
+  { key: 'citations', label: 'Citation style', spec: [{ value: 'apa', label: 'APA 7' }, { value: 'mla', label: 'MLA 9' }, { value: 'harvard', label: 'Harvard' }, { value: 'chicago', label: 'Chicago author-date' }, { value: 'chicago-notes', label: 'Chicago footnotes' }, { value: 'ieee', label: 'IEEE' }] },
 ];
 
 function citationTitle(style) {
-  return { mla: 'Works Cited', chicago: 'Bibliography' }[String(style || 'apa').toLowerCase()] || 'References';
+  return { mla: 'Works Cited', chicago: 'Bibliography', 'chicago-notes': 'Bibliography' }[String(style || 'apa').toLowerCase()] || 'References';
 }
 
 function headerSettings(source) {
@@ -2030,6 +2034,7 @@ function openVersions() {
 
 function restoreSource(text) {
   commitHistory();
+  S.restored = { before: S.source, after: text };
   S.source = text;
   commitHistory();
   closeEditor(true);
@@ -2040,6 +2045,10 @@ function restoreSource(text) {
   placeOverlays();
   document.querySelectorAll('.hit').forEach((node) => node.remove());
   schedule(0);
+  if (typeof FLOW !== 'undefined' && FLOW.on && FLOW.editor && typeof tabsReload === 'function') {
+    TABS.states = {};
+    tabsReload();
+  }
 }
 
 function closeSettings() {
@@ -2092,8 +2101,9 @@ async function settle() {
 function lineWhere(line) {
   if (!line) return '';
   if (S.front && line >= S.front[0] && line <= S.front[1]) return 'Settings';
-  const before = headingList().filter((item) => item.range.start <= line).pop();
-  const text = before ? before.text : 'Beginning';
+  const tab = typeof tabsAt === 'function' ? tabsAt(line) : null;
+  const before = headingList().filter((item) => item.range.start <= line && (!tab || item.range.start > tab.line + 1)).pop();
+  const text = before ? before.text : tab ? tab.name : 'Beginning';
   return text.length > 24 ? `${text.slice(0, 23)}…` : text;
 }
 
@@ -2243,6 +2253,7 @@ function bindNative() {
 async function goHome() {
   if (!S.name) return;
   if (typeof TOUR !== 'undefined' && TOUR.root) endTour();
+  coverDesignerClose();
   closeEditor(true);
   closePanel();
   closeSettings();
@@ -2747,8 +2758,16 @@ function showStart(state) {
   $('#newEssay').innerHTML = `<span class="badge">${icon('newFile', 24)}</span><span>New essay</span>`;
   $('#openEssay').innerHTML = `<span class="badge">${icon('folder', 24)}</span><span>Open essay</span>`;
   const query = (S.recentQuery || '').trim().toLowerCase();
+  if (S.showAll && !S.library && !S.libraryLoading) {
+    S.libraryLoading = true;
+    api('/api/library').then((answer) => {
+      S.libraryLoading = false;
+      S.library = answer.items || [];
+      if (document.documentElement.classList.contains('home')) showStart(state);
+    });
+  }
   const everything = (S.showAll || query) && S.library;
-  const pool = everything ? S.library.filter((item) => !query || `${item.name} ${item.folder}`.toLowerCase().includes(query)).map((item) => item.path) : state.recent || [];
+  const pool = everything ? S.library.filter((item) => !query || `${item.name} ${item.folder} ${String(item.path).split(/[\\/]/).pop()}`.toLowerCase().includes(query)).map((item) => item.path) : state.recent || [];
   const picked = query ? pool.slice(0, 60) : everything ? pool : pool.slice(0, 8);
   const order = localStorage.getItem('studio.recentSort') || 'opened';
   const nameOf = (path) => String(essayInfo(state, path).title || (path.split(/[\\/]/).pop() || '').replace(/\.txt$/i, '')).toLowerCase();
@@ -2922,6 +2941,8 @@ function renameEssayCard(card, path, stem, state) {
       return;
     }
     S.library = null;
+    const dropped = [...new Set(name.match(/[\\/:*?"<>|]/g) || [])];
+    if (dropped.length) toast(`File names can't use ${dropped.join(' ')} so ${dropped.length === 1 ? 'it was' : 'they were'} left out`);
     if (next.renamed && next.renamed !== path) {
       ['studio.where', 'studio.peek'].forEach((store) => {
         try {
@@ -3017,6 +3038,16 @@ function peekSave(path, data) {
   }
 }
 
+function coverDesignerClose() {
+  if (typeof CV === 'undefined' || !(CV.root || CV.mode)) return;
+  S.coverOpen = false;
+  if (typeof cvClose === 'function') cvClose();
+  CV.root = null;
+  CV.mode = null;
+  CV.essay = null;
+  document.querySelectorAll('.cover-layer, .cvs').forEach((node) => node.remove());
+}
+
 async function openPath(path) {
   if (typeof flowQuiet === 'function') flowQuiet(true);
   let state;
@@ -3035,6 +3066,7 @@ function load(state) {
     return;
   }
   if (state.notice) setTimeout(() => toast(state.notice), 900);
+  coverDesignerClose();
   conceal($('#start'));
   document.documentElement.classList.remove('home');
   S.source = state.source;

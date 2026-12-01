@@ -230,7 +230,8 @@ html.theming *::before {
   *::before,
   *::after {
     animation-duration: 1ms !important;
-    transition-duration: 1ms !important;
+    transition-duration: 0s !important;
+    transition-delay: 0s !important;
   }
 }
 

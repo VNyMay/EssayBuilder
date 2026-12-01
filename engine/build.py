@@ -475,8 +475,31 @@ def band_shift(moves, y):
     return 0
 
 
+def only_inside(src, number, clip, held):
+    import pymupdf
+
+    holder = pymupdf.open()
+    holder.insert_pdf(src, from_page=number, to_page=number)
+    page = holder[0]
+    box = page.rect
+    edge = 1.0
+    for cut in (
+        pymupdf.Rect(box.x0, box.y0, box.x1, clip.y0 - edge),
+        pymupdf.Rect(box.x0, clip.y1 + edge, box.x1, box.y1),
+        pymupdf.Rect(box.x0, clip.y0, clip.x0 - edge, clip.y1),
+        pymupdf.Rect(clip.x1 + edge, clip.y0, box.x1, clip.y1),
+    ):
+        if cut.width > 0.5 and cut.height > 0.5:
+            page.add_redact_annot(cut)
+    page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE, graphics=pymupdf.PDF_REDACT_LINE_ART_NONE)
+    held.append(holder)
+    return holder
+
+
 def rebuild_page(doc, src, number, cuts, notes, margin):
     import pymupdf
+
+    held = []
 
     page = src[number]
     width, height = page.rect.width, page.rect.height
@@ -490,7 +513,8 @@ def rebuild_page(doc, src, number, cuts, notes, margin):
     for top, bottom, lift in moves:
         if bottom - top > 0.5:
             target = pymupdf.Rect(0, top - lift, width, bottom - lift)
-            fresh.show_pdf_page(target, src, number, clip=pymupdf.Rect(0, top, width, bottom))
+            clip = pymupdf.Rect(0, top, width, bottom)
+            fresh.show_pdf_page(target, only_inside(src, number, clip, held), 0, clip=clip)
     cursor = height - margin - up + BAND_GAP
     left = notes[0][1].x0
     rule = cursor - BAND_GAP / 2
@@ -499,7 +523,7 @@ def rebuild_page(doc, src, number, cuts, notes, margin):
         for serial in serials:
             spot, rect = notes[serial - 1]
             target = pymupdf.Rect(rect.x0, cursor, rect.x1, cursor + rect.height)
-            fresh.show_pdf_page(target, src, spot, clip=rect)
+            fresh.show_pdf_page(target, only_inside(src, spot, rect, held), 0, clip=rect)
             cursor += rect.height
     for link in page.get_links():
         box = link["from"]
@@ -1103,7 +1127,7 @@ def studio_build(essay, source, output):
                 "font", "font-size", "paper", "margins", "accent", "cover", "contents",
                 "line-spacing", "paragraph-indent", "paragraph-spacing", "justify",
                 "heading-style", "heading-size", "heading-color", "heading-align",
-                "heading-case", "heading-font", "h2-size", "h3-size", "heading-numbers", "section-breaks", "citations", "contents-words",
+                "heading-case", "heading-font", "h2-size", "h3-size", "heading-numbers", "section-breaks", "citations", "contents-words", "language",
             )
         },
         "fontCss": font_css,

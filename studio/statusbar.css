@@ -59,6 +59,7 @@ html:not(.home) #dock {
   right: 8px !important;
   transform: none !important;
   padding: 0 2px !important;
+  gap: 2px !important;
 }
 
 html:not(.home):has(#panel:not([hidden])) #dock,
@@ -125,4 +126,68 @@ html.flow-mode:not(.home) #outline {
   color: var(--muted);
   font-size: 12.5px;
   line-height: 1.45;
+}
+
+.flow-root.cite-notes .flow-doc .fchip.cite:not(.narr),
+#flow.cite-notes .flow-doc .fchip.cite:not(.narr) {
+  font-size: 0;
+  box-shadow: none;
+  counter-increment: fnote;
+}
+
+#flow.cite-notes .flow-doc .fchip.cite:not(.narr)::after {
+  content: counter(fnote);
+  vertical-align: super;
+  font-size: calc(8.64 * var(--u));
+  font-weight: 700;
+  line-height: 1;
+  color: var(--green);
+  padding: 0 1px;
+}
+
+#flow.cite-notes .flow-doc .fchip.cite.narr {
+  counter-increment: fnote;
+}
+
+#flow.cite-notes .flow-doc .fchip.cite.narr::after {
+  content: counter(fnote);
+  vertical-align: super;
+  font-size: 0.72em;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--green);
+  padding-left: 1px;
+}
+
+.cpop {
+  box-sizing: border-box;
+  max-width: calc(100vw - 16px);
+}
+
+.cpop > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.cpop-swatches {
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+}
+
+.cpop-swatches > * {
+  width: 100%;
+  min-width: 0;
+}
+
+#flow.cite-notes .flow-doc .fchip.cite:not(.narr) {
+  margin-left: -0.28em;
+}
+
+.flow-doc .pow-hat {
+  font-size: 0;
+}
+
+#appearance {
+  max-height: calc(100vh - 80px);
+  overflow-x: hidden;
+  overflow-y: auto;
 }

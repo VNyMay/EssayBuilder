@@ -293,7 +293,7 @@ function tourNote(step, extra) {
   return h(
     'div',
     { class: `tour-note${extra ? ` ${extra}` : ''}`, style: `rotate:${TOUR.index % 2 ? 1.4 : -1.6}deg` },
-    extra ? h('img', { class: 'tour-logo', src: 'logo.png', alt: '' }) : null,
+    extra ? h('img', { class: 'tour-logo', src: 'logo.svg', alt: '' }) : null,
     h('div', { class: 'tour-title', text: step.title }),
     h('div', { class: 'tour-text', text: step.text }),
     h(

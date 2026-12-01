@@ -613,6 +613,12 @@ class Writer:
         self.use_numbering = ok and self.cfg.get("heading-numbers", "yes").strip().lower() not in OFF
         self.toc_entries = expected
 
+    def word_lang(self):
+        from .parse import page_lang
+
+        code = page_lang(self.cfg)
+        return code if "-" in code else {"en": "en-GB", "fr": "fr-FR", "es": "es-ES", "de": "de-DE", "it": "it-IT", "pt": "pt-PT", "nl": "nl-NL", "ar": "ar-SA", "zh": "zh-CN", "ja": "ja-JP", "ko": "ko-KR", "ru": "ru-RU", "hi": "hi-IN", "tr": "tr-TR"}.get(code, "en-GB")
+
     def plain_text(self, el):
         pieces = [el.text or ""]
         for child in el:
@@ -694,7 +700,7 @@ class Writer:
         defaults = node(
             f'<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="{name}" w:hAnsi="{name}" w:eastAsia="{name}" '
             f'w:cs="{name}"/><w:sz w:val="{half(self.fs)}"/><w:szCs w:val="{half(self.fs)}"/>'
-            '<w:lang w:val="en-GB" w:eastAsia="en-US" w:bidi="ar-SA"/></w:rPr></w:rPrDefault>'
+            f'<w:lang w:val="{self.word_lang()}" w:eastAsia="en-US" w:bidi="ar-SA"/></w:rPr></w:rPrDefault>'
             '<w:pPrDefault><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr></w:pPrDefault>'
             "</w:docDefaults>"
         )
@@ -2455,9 +2461,10 @@ class Writer:
         cls = classes(el)
         z = self.z
         if "cv-free" in cls:
-            image = self.page_image(0)
-            if image is not None:
-                self.picture(None, image=image, after=0)
+            if not self.full_page_picture(0):
+                image = self.page_image(0)
+                if image is not None:
+                    self.picture(None, image=image, after=0)
             self.front_cover = True
             self.page_break()
             return
@@ -2683,6 +2690,33 @@ class Writer:
         side = (self.text_w - width) / 2
         return {"left": side, "right": side}
 
+    def full_page_picture(self, index):
+        if index >= len(self.pdf):
+            return False
+        page = self.pdf[index]
+        pix = page.get_pixmap(dpi=DPI, alpha=False)
+        buffer = io.BytesIO(pix.tobytes("png"))
+        width, height = int(self.page_w * 12700), int(self.page_h * 12700)
+        inline = self.doc.part.new_pic_inline(buffer, Emu(width), Emu(height))
+        graphic = inline.find(qn("a:graphic"))
+        number = inline.find(qn("wp:docPr")).get("id")
+        anchor = parse_xml(
+            f'<wp:anchor {nsdecls("wp", "a", "pic")} distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="0" '
+            f'behindDoc="1" locked="1" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/>'
+            f'<wp:positionH relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionH>'
+            f'<wp:positionV relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionV>'
+            f'<wp:extent cx="{width}" cy="{height}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/>'
+            f'<wp:docPr id="{number}" name="Cover"/><wp:cNvGraphicFramePr/></wp:anchor>'
+        )
+        anchor.append(graphic)
+        run = OxmlElement("w:r")
+        drawing = OxmlElement("w:drawing")
+        drawing.append(anchor)
+        run.append(drawing)
+        paragraph = self.para(before=0, after=0, single=True, line=None)
+        paragraph.append(run)
+        return True
+
     def page_image(self, index):
         import pymupdf
         from PIL import Image
@@ -2706,13 +2740,19 @@ class Writer:
         depth = "1-1" if self.cfg.get("contents-depth", "").strip() == "1" else "1-2"
         entries = []
         first = self.first_body_page()
+        last = first or 0
         for level, title, mark in self.toc_entries:
             if level == 2 and depth == "1-1":
                 continue
             page = ""
             spans = self.regions.get(mark) if mark is not None else None
-            if spans and first is not None:
-                page = str(spans[0]["page"] - first + 1)
+            found = spans[0]["page"] if spans else None
+            if found is None and first is not None:
+                words = re.sub(r"^[\d.]+\s+", "", title).strip()[:40]
+                found = next((index for index in range(last, len(self.pdf)) if words and self.pdf[index].search_for(words)), None)
+            if found is not None and first is not None:
+                page = str(found - first + 1)
+                last = found
             entries.append((f"TOC{level}", title, page))
         self.field_block(f'TOC \\o "{depth}" \\h \\z \\u', entries)
         title = None

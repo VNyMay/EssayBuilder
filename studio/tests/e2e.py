@@ -72,6 +72,29 @@ PAGE_STARTS = """(() => {
   return out;
 })()"""
 
+BLOCK_DRIFT = """(() => {
+  const base = FLOW.sheet.getBoundingClientRect().top;
+  const zoom = flowZoom();
+  const out = [];
+  let k = 0;
+  let last = 0;
+  FLOW.editor.state.doc.forEach((node, offset) => {
+    if (!flowNodeLines(node).length) return;
+    const rects = FLOW.lastRects[k] || [];
+    k += 1;
+    const dom = FLOW.editor.view.nodeDOM(offset);
+    if (!dom || !rects.length) return;
+    const box = dom.getBoundingClientRect();
+    const off = Math.round(((box.top - base) / zoom - flowPageTop(rects[0].page) - rects[0].y0 * FLOW_L) * 10) / 10;
+    const pdf = rects.reduce((sum, r) => sum + (r.y1 - r.y0), 0) * FLOW_L;
+    if (Math.abs(off - last) > 2) out.push([k - 1, node.type.name, node.textContent.slice(0, 24), off, Math.round(box.height / zoom), Math.round(pdf)]);
+    last = off;
+  });
+  const p = document.querySelector('.flow-doc p');
+  const style = getComputedStyle(p);
+  return { drift: out.slice(0, 6), agent: navigator.userAgent.match(/Chrome\\/[\\d.]+/)[0], font: [style.fontFamily, style.fontSize, style.lineHeight, p.getBoundingClientRect().width / zoom] };
+})()"""
+
 
 class Browser(Session):
     def js(self, code, tries=3):
@@ -142,6 +165,8 @@ class App:
         self.browser = Browser()
         self.browser.start()
         self.browser.send("Emulation.setDeviceMetricsOverride", {"width": 1280, "height": 760, "deviceScaleFactor": 1, "mobile": False})
+        motion = os.environ.get("E2E_MOTION", "no-preference")
+        self.browser.send("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-reduced-motion", "value": motion}]})
 
     def reset_essay(self):
         for attempt in range(40):
@@ -238,7 +263,33 @@ def test_pages_line_up_with_pdf(app):
     starts = app.js(PAGE_STARTS)
     check(len(starts) >= 3, f"expected several pages, got {starts}")
     off = [item for item in starts if abs(item[1]) > 2]
-    check(not off, f"pages start in the wrong place (page, px off): {off}")
+    if off:
+        app.browser.send("DOM.enable")
+        app.browser.send("CSS.enable")
+        fonts =app.browser.send("CSS.getPlatformFontsForNode", {"nodeId": app.browser.send("DOM.querySelector", {"nodeId": app.browser.send("DOM.getDocument")["root"]["nodeId"], "selector": ".flow-doc p"})["nodeId"]})
+        gaps = app.js("FLOW.gaps.map((gap) => [gap.kind, gap.page, Math.round(parseFloat(gap.el.style.height) || 0), gap.el.isConnected])")
+        probe = app.js(
+            """(() => {
+  const gap = FLOW.gaps.find((item) => item.kind === 'block');
+  const zoom = flowZoom();
+  const top = () => FLOW.sheet.getBoundingClientRect().top;
+  const next = () => Math.round(((gap.el.nextElementSibling.getBoundingClientRect().top - top()) / zoom) * 10) / 10;
+  const out = { page: gap.page, target: Math.round((flowPageTop(gap.page) + gap.y0 * FLOW_L * flowPageK(gap.page)) * 10) / 10 };
+  [0, 100, 300].forEach((size) => {
+    gap.el.style.height = `${size}px`;
+    out[`h${size}`] = [next(), Math.round(gap.el.getBoundingClientRect().height / zoom)];
+  });
+  out.zoom = [zoom, S.scale, S.zoom, getComputedStyle(FLOW.zoomer).transform];
+  out.pages = S.pages.slice(0, 4).map((page) => [page.w, page.h]);
+  out.front = FLOW.frontCount;
+  out.css = [getComputedStyle(gap.el).display, gap.el.nextElementSibling.tagName, gap.el.nextElementSibling.className];
+  out.sheet = [FLOW.sheet.style.paddingTop, getComputedStyle(FLOW.sheet).transitionProperty];
+  return out;
+})()"""
+        )
+        app.js("flowFitPages(); 0")
+        refit = [item for item in app.js(PAGE_STARTS) if abs(item[1]) > 2]
+        check(False, f"pages start in the wrong place (page, px off): {off}; drift {app.js(BLOCK_DRIFT)}; fonts {fonts.get('fonts')}; gaps {gaps}; probe {probe}; after a full refit {refit}; scroll {app.js('[document.querySelector(\"#scroll\").scrollTop, innerWidth, innerHeight, devicePixelRatio]')}")
     outside = app.js(OUTSIDE_PAGES)
     check(not outside, f"text outside the pages: {outside}")
 
@@ -499,7 +550,10 @@ def test_panel_controls_slide(app):
     })""")
     between = [x for x in trace["seen"] if min(trace["start"], trace["end"]) + 3 < x < max(trace["start"], trace["end"]) - 3]
     check(abs(trace["end"] - trace["start"]) > 10, f"Align should move to another button: {trace}")
-    check(len(between) >= 3, f"the Align highlight should slide, not jump: {trace['start']} -> {trace['seen'][:12]}")
+    if app.js("matchMedia('(prefers-reduced-motion: reduce)').matches"):
+        check(not between, f"with reduced motion the Align highlight should move at once: {trace['seen'][:12]}")
+    else:
+        check(len(between) >= 3, f"the Align highlight should slide, not jump: {trace['start']} -> {trace['seen'][:12]}")
     flip = app.js("""new Promise((done) => {
       const box = [...document.querySelectorAll('#panel .field input[type=checkbox]')][0];
       const knob = () => parseFloat(getComputedStyle(document.querySelectorAll('#panel .field input[type=checkbox]')[0], '::before').left);
@@ -514,7 +568,10 @@ def test_panel_controls_slide(app):
       requestAnimationFrame(tick);
     })""")
     middle = [x for x in flip["seen"] if 4 < x < 18]
-    check(len(middle) >= 2, f"the switch knob should slide: {flip}")
+    if app.js("matchMedia('(prefers-reduced-motion: reduce)').matches"):
+        check(not middle, f"with reduced motion the switch knob should move at once: {flip}")
+    else:
+        check(len(middle) >= 2, f"the switch knob should slide: {flip}")
 
 
 def test_check_shows_section_names(app):
@@ -759,6 +816,72 @@ def test_merge_table_cells(app):
     app.js("closeSheet(); closePanel()")
 
 
+def test_escape_from_a_table_lets_you_cut_it(app):
+    app.fresh()
+    app.caret_to_paragraph("Newcomen")
+    app.js("flowInsertTemplate(TEMPLATES.find((t) => t.id === 'table'))")
+    app.wait("!!SHEET.root && document.querySelectorAll('.sheet-table td[data-r]').length > 3", 15, "the table editor")
+    tables = lambda: app.js("(() => { let n = 0; FLOW.editor.state.doc.forEach((node) => { if (node.type.name === 'figureBlock' && node.attrs.kind === 'table') n += 1; }); return n; })()")
+    before = tables()
+    app.browser.key("Escape")
+    app.wait("!SHEET.root", 5, "the table editor to close")
+    app.wait("FLOW.editor.view.hasFocus() && FLOW.editor.state.selection.node && FLOW.editor.state.selection.node.type.name === 'figureBlock'", 3, "the table to be selected with the caret on the page after Escape")
+    base = {"key": "x", "code": "KeyX", "modifiers": 2, "windowsVirtualKeyCode": 88, "nativeVirtualKeyCode": 88, "commands": ["cut"]}
+    app.browser.send("Input.dispatchKeyEvent", dict(base, type="rawKeyDown"))
+    app.browser.send("Input.dispatchKeyEvent", dict(base, type="keyUp"))
+    check(tables() == before - 1, "Ctrl+X should cut the selected table")
+
+
+def test_preview_switch_stays_put_and_typing_is_kept(app):
+    app.fresh()
+    spot = "(() => { const r = document.querySelector('.view-opt[data-view=\"write\"]').getBoundingClientRect(); return Math.round(r.left); })()"
+    app.caret_to_paragraph("Early mechanised")
+    before = app.js(spot)
+    app.js("flowShow(false)")
+    time.sleep(0.6)
+    check(abs(app.js(spot) - before) <= 2, f"the Write button should not move in Preview: {before} -> {app.js(spot)}")
+    app.browser.press_text("Q")
+    app.wait("FLOW.on", 5, "typing in Preview to switch back to Write")
+    app.browser.press_text("Z")
+    app.settled()
+    check("QZ" in app.js("S.source"), "letters typed in Preview should land in the essay")
+
+
+def test_customised_cover_keeps_everything(app):
+    from lib.parse import compile_text
+
+    app.fresh()
+    app.js("setHeader('cover-style', 'banner')")
+    app.settled()
+    app.js("openCoverFree('banner')")
+    app.wait("!!CV.root", 10, "the cover designer")
+    source = app.js("S.source")
+    app.js("coverDesignerClose()")
+    check("cover-style: free" in source and "cover-box:" in source, "customising should switch to a free layout")
+    _, head, body, _, _ = compile_text(app.essay, source, True)
+    cover = body.split("</section>")[0]
+    for text in ("To what extent was steam power", "Candidate number: 000000", "May 2027 session", "Steam Power and the Growth"):
+        check(text in cover, f"the customised cover lost: {text}")
+
+
+def test_undo_after_restore_brings_everything_back(app):
+    app.fresh()
+    original = app.js("S.source")
+    app.js("setHeader('font', 'Georgia'); setHeader('margin', '30')")
+    app.settled()
+    app.caret_to_paragraph("Early mechanised")
+    for char in " Zebra":
+        app.browser.press_text(char)
+    app.settled()
+    before = app.js("S.source")
+    app.js(f"restoreSource({json.dumps(original)})")
+    app.settled()
+    app.caret_to_paragraph("This matters")
+    app.browser.key("z", 2)
+    app.settled()
+    check(app.js("S.source") == before, "Ctrl+Z after a restore should bring back the text and the settings together")
+
+
 def test_find_starts_at_the_caret(app):
     app.fresh()
     app.caret_to_paragraph("The consequence was")
@@ -788,6 +911,26 @@ def test_home_rename_delete_undo_and_search(app):
     check(tokens and not moved.exists(), f"delete should remove the file and offer undo: {tokens}")
     back = app.js("api('/api/untrash', { tokens: " + json.dumps(tokens) + " }).then((s) => s.restored)")
     check(back and moved.is_file(), f"undo should bring the essay back: {back}")
+
+
+def test_rename_right_after_leaving_keeps_the_picture(app):
+    app.fresh()
+    app.caret_to_paragraph("Newcomen")
+    app.browser.type(" more")
+    app.js("goHome()")
+    renamed = app.js("api('/api/rename_file', { path: " + json.dumps(str(app.essay)) + ", name: 'Renamed essay' }).then((s) => s.renamed || s.error)")
+    target = app.essay.with_name("Renamed essay.txt")
+    try:
+        check(str(renamed).endswith("Renamed essay.txt"), f"rename failed: {renamed}")
+        try:
+            app.wait("api('/api/library').then((a) => a.items.some((i) => i.path.endsWith('Renamed essay.txt') && i.thumb))", 15, "the renamed essay to keep its picture")
+        except AssertionError:
+            items = app.js("api('/api/library').then((a) => JSON.stringify(a.items.map((i) => [i.path, i.thumb])))")
+            files = sorted(item.name for item in (app.data / "thumbs").glob("*.png")) if (app.data / "thumbs").is_dir() else []
+            raise AssertionError(f"the renamed essay lost its picture: library {items}; thumbs {files}; essay {app.essay}; renamed {renamed}")
+    finally:
+        if target.exists():
+            target.rename(app.essay)
 
 
 def test_history_counts_like_the_main_counter(app):
@@ -1057,6 +1200,41 @@ def test_home_card_makes_a_copy(app):
     finally:
         if copy.is_file():
             copy.unlink()
+
+
+def test_cover_designer_never_follows_you_to_another_essay(app):
+    app.fresh()
+    app.js("openCoverFree()")
+    app.wait("typeof CV !== 'undefined' && (CV.mode === 'page' || !!CV.root)", 15, "the cover designer")
+    time.sleep(0.8)
+    boxes = app.js("JSON.stringify(CV.boxes)")
+    old = app.js("S.path")
+    app.js("goHome()")
+    app.wait("document.documentElement.classList.contains('home')", 10, "home")
+    app.js("api('/api/new', { template: 'essay' }).then(load)")
+    app.wait("S.name && !S.name.includes('Industrial') && S.source.includes('---')", 30, "a second essay")
+    app.settled(60)
+    check(app.js("!(CV.root || CV.mode) && !document.querySelector('.cover-layer, .cvs')"), "the cover designer should close when you leave an essay")
+    before = app.js("S.source")
+    app.js("CV.essay = " + json.dumps(old) + "; CV.boxes = JSON.parse(" + json.dumps(boxes) + "); cvSave()")
+    for _ in range(3):
+        app.browser.key("ArrowRight")
+    time.sleep(0.8)
+    after = app.js("S.source")
+    check("cover-box" not in after or after == before, "nothing from the other essay's cover may be written into this one")
+    app.settled(60)
+
+
+def test_title_blocks_are_placed_once(app):
+    app.fresh()
+    for template in ("tok-essay", "french-writing", "lab-report"):
+        app.js(f"api('/api/new', {{ template: '{template}' }}).then(load)")
+        app.wait(f"S.source.includes('---') && S.name && !S.name.includes('Industrial') && S.pages.length && !S.dirty", 40, template)
+        app.settled(60)
+        missing = app.js("S.ranges.filter((range) => !(S.regions[String(range.id)] || []).length && !['sources', 'bibliography'].includes(range.kind)).map((range) => range.kind + ':' + range.start)")
+        check(not missing, f"{template}: every block must have a place on the pages, missing {missing}")
+        first = app.js("Math.min(...Object.values(S.regions).flat().filter((rect) => rect.page === (FLOW.frontCount || 0)).map((rect) => rect.y0))")
+        check(first < 120, f"{template}: the first block should start near the top margin, not lower (title drawn twice), got y0={first}")
 
 
 def test_menus_fit_at_extra_large_size(app):
@@ -1369,6 +1547,135 @@ def test_word_count_rules_for_sections_and_titles():
     check("<th class=\"r\">Trial 1</th>" in body and body.index("Trial 1") < body.index("</thead>"), "a second header row under merged cells must stay in the table head")
 
 
+def test_typed_powers_become_superscripts():
+    from lib.parse import compile_text
+
+    src = "title: T\n---\n\n# A\n\nUse 0.10 mol dm^-3 acid, 10^-3 s^-1 and 25 cm^3 at https://x.org/a^2 with $x^2$, a ^ b and x^y.\n"
+    _, _, body, _, report = compile_text(Path("t.txt"), src)
+    check("dm<sup>−3</sup>" in body and "10<sup>−3</sup>" in body and "cm<sup>3</sup>" in body, "typed powers should print as superscripts")
+    check("x^y" in body and "a ^ b" in body and "https://x.org/a^2" in body, "other carets must stay as typed")
+    check(not report.errors, f"no errors expected: {report.errors}")
+
+
+def test_word_count_ignores_citation_style():
+    import build
+    from lib.parse import compile_text
+
+    src = (ROOT / "studio" / "sample" / "Demo Essay" / "Industrial Revolution Essay.txt").read_text(encoding="utf-8")
+    counts = set()
+    for style in ("apa", "mla", "ieee", "chicago", "chicago-notes"):
+        text = src.replace("---\n", f"citations: {style}\n---\n", 1)
+        counts.add(build.word_count(compile_text(Path("x.txt"), text)[2]))
+    check(len(counts) == 1, f"the word count should not depend on citation style: {counts}")
+
+
+def test_unprinted_tabs_stay_out_of_the_pdf():
+    import build
+    from lib.parse import compile_text
+
+    src = (
+        "title: T\n---\n\n%% tab: Main\n\n# Introduction\n\none two three [@smith2020]\n\n"
+        "%% tab: Notes {print=no icon=📝}\n\n# Secret plan\n\nfour five six seven\n\n:::sources\n@smith2020\nauthor: Smith, John\ntitle: A Book\nyear: 2020\n:::\n\n"
+        "%% tab: Conclusion {level=2}\n\n# Conclusion\n\neight nine\n\n# References\n\n:::bibliography\n:::\n"
+    )
+    compiler, _, body, _, report = compile_text(Path("t.txt"), src, True)
+    check("Secret" not in body and "seven" not in body, "an unprinted tab must not reach the PDF")
+    check("Conclusion" in body and "Smith" in body, "printed tabs and sources kept in an unprinted tab must still work")
+    without = src.replace("# Secret plan\n\nfour five six seven\n\n", "")
+    _, _, plain, _, _ = compile_text(Path("t.txt"), without)
+    check(build.body_words(body) == build.body_words(plain), f"only printed tabs count: {build.body_words(body)} vs {build.body_words(plain)}")
+    check(not report.errors, f"no errors expected: {report.errors}")
+    lines = src.splitlines()
+    starts = {item["start"]: item["kind"] for item in compiler.ranges}
+    conclusion = next(i + 1 for i, line in enumerate(lines) if line == "# Conclusion")
+    check(starts.get(conclusion) == "heading", f"line numbers must stay exact after an unprinted tab: {starts}")
+
+
+def test_chicago_footnote_citations():
+    import re as _re
+
+    import build
+    from lib.parse import compile_text
+
+    src = (
+        "title: T\ncitations: chicago-notes\n---\n\n# Introduction\n\n"
+        "Savings vanished [@ferguson1996, p. 642]. Later [@ferguson1996, p. 650; @embassy1922]. As @feldman1993 [p. 255] shows, prices rose.\n\n"
+        "# Bibliography\n\n:::bibliography\n:::\n\n:::sources\n"
+        "@ferguson1996\ntype: book\nauthor: Ferguson, Niall\nyear: 1996\ntitle: Paper and Iron\npublisher: Cambridge University Press\ncity: Cambridge\n\n"
+        "@embassy1922\ntype: archive\nauthor: British Embassy Berlin\nyear: 1922\ntitle: Report on the financial situation\npublisher: National Archives\n\n"
+        "@feldman1993\ntype: book\nauthor: Feldman, Gerald D.\nyear: 1993\ntitle: The Great Disorder\npublisher: Oxford University Press\n:::\n"
+    )
+    _, _, body, _, report = compile_text(Path("t.txt"), src)
+    text = _re.sub(r"\s+", " ", _re.sub(r"<[^>]+>", " ", body))
+    check(not report.errors, f"footnote citations should build cleanly: {report.errors}")
+    check("Niall Ferguson, Paper and Iron (Cambridge: Cambridge University Press, 1996), 642." in text, f"the first note should be a full note: {text[-600:]}")
+    check("Ferguson, Paper and Iron , 650; British Embassy Berlin," in text, f"later notes should be short and grouped: {text[-600:]}")
+    check("As Feldman" in text and "(1993)" not in text.split("Bibliography")[0], "a narrative citation should keep the name in the sentence without a bracket")
+    check('vanished.<span class="cn">' in body, "the note number should follow the full stop")
+    check(build.body_words(body) == 9, f"note numbers and notes should not count: {build.body_words(body)}")
+    mixed = (
+        "title: T\ncitations: chicago-notes\n---\n\n# Intro\n\n"
+        "First claim [@carr1961, p. 23]. The 1857 rebellion^[My own note.] was disputed [@carr1961].\n\n"
+        "# Bibliography\n\n:::bibliography\n:::\n\n:::sources\n"
+        "@carr1961\ntype: book\nauthor: Carr, Edward Hallett\nyear: 1961\ntitle: What Is History?\npublisher: Macmillan\ncity: London\n:::\n"
+    )
+    _, _, body, _, _ = compile_text(Path("t.txt"), mixed)
+    text = _re.sub(r"\s+", " ", _re.sub(r"<[^>]+>", " ", body))
+    first, own = text.find("Edward Hallett Carr,"), text.find("My own note.")
+    short = text.find("Carr, What Is History?", own)
+    check(-1 < first < own < short, f"citation notes and your own notes must be numbered in reading order: {text[-400:]}")
+    check("History? ." not in text.replace("History? .", "", 1) and "History?." not in body.replace("</em>", ""), "a title ending in ? must not get an extra full stop")
+
+
+def test_studio_names_all_exist():
+    here = Path(__file__).resolve().parent
+    if not (here / "node_modules" / "typescript").is_dir():
+        subprocess.run(["npm", "install", "--no-audit", "--no-fund"], cwd=here, check=True, capture_output=True, shell=os.name == "nt")
+    done = subprocess.run(["node", str(here / "names.mjs")], capture_output=True, text=True, encoding="utf-8")
+    check(done.returncode == 0, f"every name used in studio scripts must exist:\n{done.stdout[-1500:]}{done.stderr[-500:]}")
+
+
+def test_python_names_all_exist():
+    import importlib.util
+
+    if importlib.util.find_spec("pyflakes") is None:
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "pyflakes"], check=True, capture_output=True)
+    files = [str(path) for folder in (ROOT / "studio", ROOT / "engine", ROOT / "engine" / "lib", ROOT / "engine" / "lib" / "kits") for path in sorted(folder.glob("*.py"))]
+    done = subprocess.run([sys.executable, "-m", "pyflakes", *files], capture_output=True, text=True, encoding="utf-8")
+    bad = [line for line in done.stdout.splitlines() if "undefined name" in line or "referenced before assignment" in line or "redefinition of unused" in line]
+    check(not bad, "every name used in the Python code must exist:\n" + "\n".join(bad[:20]))
+
+
+def test_pdf_text_is_never_repeated():
+    import importlib.util
+
+    if importlib.util.find_spec("pypdf") is None:
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "pypdf"], check=True, capture_output=True)
+    import logging
+
+    import pymupdf
+    import pypdf
+
+    logging.getLogger("pypdf").setLevel(logging.ERROR)
+    folder = Path(tempfile.mkdtemp(prefix="eb-textlayer-"))
+    try:
+        paragraph = "This sentence about steam engines and factories fills the page with ordinary words for testing. "
+        notes = "".join(f"Point {n} is argued here at some length so the text keeps going^[Note {n} explains the point in a few more words.]. " for n in range(1, 9))
+        body = "\n\n".join(paragraph * 4 + notes for _ in range(6))
+        (folder / "notes.txt").write_text(f"title: Notes test\ncover: no\ncontents: no\n---\n\n# Section\n\n{body}\n", encoding="utf-8")
+        done = subprocess.run([sys.executable, str(ROOT / "engine" / "build.py"), str(folder / "notes.txt")], capture_output=True, text=True, encoding="utf-8", timeout=300)
+        check(done.returncode == 0, f"the essay should build: {done.stderr[-400:]}")
+        pdf = next(folder.glob("*.pdf"))
+        seen = pymupdf.open(pdf)
+        reader = pypdf.PdfReader(pdf)
+        for index in range(len(seen)):
+            shown = len(seen[index].get_text().split())
+            hidden = len((reader.pages[index].extract_text() or "").split())
+            check(hidden <= shown * 1.15 + 5, f"page {index + 1}: other PDF readers see {hidden} words but the page shows {shown} (hidden repeated text)")
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def test_every_template_is_detected():
     import contextlib
     import io
@@ -1406,6 +1713,191 @@ def test_gallery_groups(app):
     check(app.js("!galleryOpen()"), "Escape should close the gallery")
 
 
+def test_tabs_keep_notes_out_and_pages_right(app):
+    app.fresh()
+    app.js("localStorage.setItem('studio.outline', '1'); renderOutline()")
+    words = app.js("S.words")
+    app.js("tabsAdd()")
+    app.wait("TABS.renaming && document.activeElement.classList.contains('tab-rename')", 5, "the new tab name to be editable")
+    app.js("const box = document.activeElement; box.value = 'Research notes'; box.blur()")
+    app.js("FLOW.editor.commands.focus(); FLOW.editor.commands.insertContent('Secret planning words go here')")
+    app.settled()
+    marks = [line for line in app.js("S.source").splitlines() if line.startswith("%% tab")]
+    check(marks == ["%% tab: Main", "%% tab: Research notes {print=no}"], f"tabs should be saved in the essay: {marks}")
+    check(app.js("FLOW.sheet.classList.contains('pageless') && !document.querySelector('.pg-sheet')"), "an unprinted tab should be one plain page")
+    check(app.js("S.words") == words, "an unprinted tab must not count")
+    check("Newcomen" not in app.js("FLOW.editor.state.doc.textContent"), "the notes tab should only show its own text")
+    app.js("tabsOpen(0)")
+    app.settled()
+    check(app.js("FLOW.editor.state.doc.textContent.includes('Newcomen') && !FLOW.editor.state.doc.textContent.includes('Secret')"), "the main tab should show the essay")
+    check(not [item for item in app.js(PAGE_STARTS) if abs(item[1]) > 2], f"pages out of line after switching tabs: {app.js(PAGE_STARTS)}")
+    check(not app.js(OUTSIDE_PAGES), f"text outside the pages: {app.js(OUTSIDE_PAGES)}")
+    app.caret_to_paragraph("Early mechanised")
+    app.js("FLOW.editor.commands.insertContent(' Mills kept growing.')")
+    app.settled()
+    source = app.js("S.source")
+    check("Mills kept growing." in source and "Secret planning words go here" in source, "editing one tab must keep the other")
+    check(source.index("Mills kept growing.") < source.index("%% tab: Research notes"), "main text must stay in the main tab")
+    app.js("tabsSetPrint(1, true)")
+    app.settled()
+    app.js("tabsOpen(1)")
+    app.settled()
+    check(app.js("!FLOW.sheet.classList.contains('pageless') && document.querySelectorAll('.pg-sheet').length > 0"), "a printed tab should show its pages")
+    check(not app.js(OUTSIDE_PAGES), f"printed tab text outside the pages: {app.js(OUTSIDE_PAGES)}")
+    check(app.js("FLOW.front.hidden"), "the cover belongs to the first tab only")
+    app.js("tabsDelete(1)")
+    app.settled()
+    check("%% tab" not in app.js("S.source"), "one plain tab left should leave a plain essay")
+    check(app.errors() == "[]", f"page errors: {app.errors()}")
+
+
+def test_tabs_move_nest_and_jump(app):
+    app.fresh()
+    app.js("localStorage.setItem('studio.outline', '1'); renderOutline()")
+    for _ in range(3):
+        app.js("tabsAdd()")
+        app.wait("TABS.renaming && document.activeElement.classList.contains('tab-rename')", 5, "the new tab name to be editable")
+        app.js("document.activeElement.blur()")
+    names = lambda: [line for line in app.js("S.source").splitlines() if line.startswith("%% tab")]
+    app.js("tabsMove(3, 1, 'inside')")
+    app.js("tabsMove(3, 0, 'before')")
+    marks = names()
+    check(marks == ["%% tab: Tab 3 {print=no}", "%% tab: Main", "%% tab: Tab 2 {print=no}", "%% tab: Tab 4 {level=2 print=no}"], f"moves should reorder and nest: {marks}")
+    check(app.js("TABS.index") == 3 and app.js("FLOW.editor.state.doc.textContent") == "", "the open tab should stay open after moving")
+    app.js("tabsOpen(1)")
+    app.js("tabsMove(2, 3, 'after')")
+    check(names() == marks, "a tab cannot move into its own subtab")
+    app.js("tabsMove(3, 2, 'after')")
+    marks = names()
+    check(marks[2:] == ["%% tab: Tab 2 {print=no}", "%% tab: Tab 4 {print=no}"], f"moving a subtab after its parent: {marks}")
+    check(app.js("TABS.index") == 1 and app.js("FLOW.editor.state.doc.textContent.includes('Newcomen')"), "the main tab should stay open")
+    app.js("tabsRenameTo(0, 'Planning'); tabsSetIcon(0, '📌')")
+    check(names()[0] == "%% tab: Planning {print=no icon=📌}", f"rename and emoji: {names()}")
+    app.js("tabsOpen(0)")
+    line = app.js("S.source.split('\\n').findIndex((l) => l.startsWith('# Conclusion')) + 1")
+    app.js(f"scrollToRange({{ start: {line}, end: {line}, kind: 'heading' }})")
+    check(app.js("TABS.index") == 1 and app.js("FLOW.editor.state.doc.textContent.includes('Newcomen')"), "jumping to a line should open its tab")
+    app.settled()
+    check(not app.js(OUTSIDE_PAGES), f"text outside the pages: {app.js(OUTSIDE_PAGES)}")
+    check(app.errors() == "[]", f"page errors: {app.errors()}")
+
+
+def test_tabs_new_tab_opens_and_undo_is_safe(app):
+    app.fresh()
+    app.js("localStorage.setItem('studio.outline', '1'); renderOutline()")
+    for name in ("Plan", "Bib"):
+        app.js("tabsAdd()")
+        app.wait("TABS.renaming && document.activeElement.classList.contains('tab-rename')", 5, "the new tab name to be editable")
+        app.js(f"document.activeElement.value = {json.dumps(name)}")
+        app.browser.key("Enter")
+        app.settled()
+        check(app.js("TABS.index") == app.js("tabsList().tabs.length - 1"), f"the new tab {name} should stay open, got {app.js('TABS.index')}")
+        check(app.js("document.querySelector('.tab-row.now .tab-name').textContent") == name, f"{name} should be highlighted")
+    app.browser.type("BIBTEXT")
+    app.settled()
+    source = app.js("S.source")
+    check(source.index("BIBTEXT") > source.index("%% tab: Bib"), "typing should land in the open tab")
+    app.js("document.querySelector('.tab-off-tag').click()")
+    app.settled()
+    marks = [line for line in app.js("S.source").splitlines() if line.startswith("%% tab")]
+    check(marks[-2:] == ["%% tab: Plan {print=no}", "%% tab: Bib"], f"the tag should print the tab on screen: {marks}")
+    app.js("tabsOpen(0)")
+    app.caret_to_paragraph("Early mechanised")
+    app.browser.type(" UNDOME")
+    app.settled()
+    app.js("tabsOpen(1)")
+    app.js("tabsOpen(0)")
+    app.browser.key("z", 2)
+    app.settled()
+    check("UNDOME" not in app.js("S.source"), "Ctrl+Z should still work after switching tabs")
+    app.js("tabsDelete(1)")
+    app.caret_to_paragraph("Early mechanised")
+    app.browser.type(" AFTERDELETE")
+    app.settled()
+    app.js("document.querySelector('#toast .toast-act').click()")
+    app.settled()
+    source = app.js("S.source")
+    check("%% tab: Plan" in source and "AFTERDELETE" in source and source.count("%% tab: Plan") == 1, "undo should bring the tab back and keep later typing")
+    app.js("tabsDuplicate(2)")
+    marks = [line for line in app.js("S.source").splitlines() if line.startswith("%% tab")]
+    check("%% tab: Copy of Bib {print=no}" in marks, f"a copy should not be printed twice: {marks}")
+    app.js("tabsRenameTo(3, 'Bib')")
+    check(len(set(line.split('{')[0].strip() for line in app.js("S.source").splitlines() if line.startswith("%% tab"))) == 4, "tab names should stay unique")
+    row = app.js("(() => { const r = document.querySelector('.tab-row[data-i=\"1\"] .tab-name').getBoundingClientRect(); return [r.left + 10, r.top + r.height / 2]; })()")
+    for count in (1, 2):
+        for kind in ("mousePressed", "mouseReleased"):
+            app.browser.send("Input.dispatchMouseEvent", {"type": kind, "x": row[0], "y": row[1], "button": "left", "clickCount": count})
+    time.sleep(0.4)
+    check(app.js("TABS.renaming && document.activeElement.classList.contains('tab-rename')"), "double-click should start renaming")
+    app.browser.key("Escape")
+    check(app.js("FLOW.editor.view.hasFocus()"), "Escape should put the caret back in the page")
+    check(app.errors() == "[]", f"page errors: {app.errors()}")
+
+
+def test_superscripts_survive_reloading(app):
+    text = app.essay.read_text(encoding="utf-8")
+    try:
+        app.essay.write_text(text.replace("Early mechanised", "Area 5 cm[[2]{sup}]{sup}, H[2]{sub}O and [x]{sup color=red}. Early mechanised", 1), encoding="utf-8")
+        app.browser.go(app.url)
+        app.js(f"localStorage.setItem('studio.seen-version', '{VERSION}'); localStorage.setItem('studio.toured', '1'); localStorage.setItem('studio.themed', '1'); localStorage.setItem('studio.view', 'write')")
+        app.browser.go(app.url)
+        app.wait("typeof openPath === 'function' && typeof flowLoad === 'function'", 20, "the app scripts")
+        app.js(f"openPath({json.dumps(str(app.essay))})")
+        app.wait("typeof FLOW !== 'undefined' && !!FLOW.editor && FLOW.editor.state.doc.textContent.includes('Area 5')", 20, "the essay to open")
+        app.settled()
+        line = "(() => flowSerialize().source.split(String.fromCharCode(10)).find((l) => l.includes('Area 5')))()"
+        first = app.js(line)
+        check("cm[2]{sup}," in first and "H[2]{sub}O" in first, f"a doubled superscript should be repaired on open: {first}")
+        app.js("flowLoad()")
+        app.js("flowLoad()")
+        check(app.js(line) == first, f"reloading must not change superscripts: {first} -> {app.js(line)}")
+        check("cm[2]{sup}," in app.essay.read_text(encoding="utf-8"), "the repaired text should be saved")
+    finally:
+        app.reset_essay()
+
+
+def test_pasted_figures_get_their_own_label(app):
+    app.fresh()
+    pick = """(() => { let at = null; FLOW.editor.state.doc.forEach((n, p) => { if (at === null && n.type.name === 'figureBlock' && /^\\s*id\\s*:\\s*coalbrookdale\\s*$/m.test(n.attrs.src)) at = p; });
+      FLOW.editor.chain().setNodeSelection(at).focus(null, { scrollIntoView: false }).run(); return at; })()"""
+
+    def press(key, code, command):
+        base = {"key": key, "code": f"Key{key.upper()}", "modifiers": 2, "windowsVirtualKeyCode": code, "nativeVirtualKeyCode": code, "commands": [command]}
+        app.browser.send("Input.dispatchKeyEvent", dict(base, type="rawKeyDown"))
+        app.browser.send("Input.dispatchKeyEvent", dict(base, type="keyUp"))
+
+    count = lambda name: len(re.findall(rf"^\s*id\s*:\s*{name}\s*$", app.js("S.source"), re.M))
+    check(app.js(pick) is not None, "the sample figure should exist")
+    press("c", 67, "copy")
+    app.caret_to_paragraph("Early mechanised")
+    press("v", 86, "paste")
+    app.settled()
+    check(count("coalbrookdale") == 1 and count("coalbrookdale-2") == 1, "a pasted copy should get a new label")
+    check(app.js("(S.errors || []).length") == 0, f"no export errors after pasting: {app.js('JSON.stringify(S.errors)')}")
+    app.js(pick)
+    press("x", 88, "cut")
+    app.caret_to_paragraph("Early mechanised")
+    press("v", 86, "paste")
+    app.settled()
+    check(count("coalbrookdale") == 1, "cut and paste should keep the label so references still work")
+    check(app.errors() == "[]", f"page errors: {app.errors()}")
+
+
+def test_replace_all_reaches_captions_and_keeps_case(app):
+    app.fresh()
+    check(app.js("flowCaseLike('HCl', 'hydrochloric acid')") == "hydrochloric acid", "mixed case words should not change the replacement")
+    check(app.js("flowCaseLike('The', 'a')") == "A", "a capitalised word should stay capitalised")
+    check(app.js("flowCaseLike('DNA', 'genes')") == "genes", "capitals should not shout the replacement")
+    app.js("flowFindOpen(true); FLOW.find.input.value = 'Coalbrookdale'; FLOW.find.input.dispatchEvent(new Event('input')); FLOW.find.swap.value = 'Ironbridge'")
+    app.js("[...document.querySelectorAll('#ffind .pill')].find((b) => b.textContent === 'All').dispatchEvent(new MouseEvent('mousedown'))")
+    app.settled()
+    source = app.js("S.source")
+    lines = [line for line in source.splitlines() if "Coalbrookdale" in line]
+    check(not lines, f"Replace All should reach text and captions: {lines}")
+    check("images/coalbrookdale.jpg" in source and re.search(r"^\s*id\s*:\s*coalbrookdale\s*$", source, re.M), "file names and labels must not change")
+    check("Ironbridge by Night" in source, "the caption should be replaced")
+
+
 def test_science_graphs_have_error_bars():
     with tempfile.TemporaryDirectory() as folder:
         folder = Path(folder)
@@ -1436,6 +1928,12 @@ def test_chart_with_wrong_column_still_builds():
 
 APP_TESTS = [
     test_opens_in_write_view,
+    test_tabs_keep_notes_out_and_pages_right,
+    test_tabs_move_nest_and_jump,
+    test_tabs_new_tab_opens_and_undo_is_safe,
+    test_superscripts_survive_reloading,
+    test_pasted_figures_get_their_own_label,
+    test_replace_all_reaches_captions_and_keeps_case,
     test_pages_line_up_with_pdf,
     test_typing_keeps_text_on_pages,
     test_reopens_where_you_left_off,
@@ -1479,9 +1977,16 @@ APP_TESTS = [
     test_reference_a_table_without_an_id,
     test_name_in_sentence_keeps_the_caret_after_it,
     test_home_card_makes_a_copy,
+    test_cover_designer_never_follows_you_to_another_essay,
+    test_title_blocks_are_placed_once,
     test_merge_table_cells,
+    test_escape_from_a_table_lets_you_cut_it,
+    test_preview_switch_stays_put_and_typing_is_kept,
+    test_customised_cover_keeps_everything,
+    test_undo_after_restore_brings_everything_back,
     test_find_starts_at_the_caret,
     test_home_rename_delete_undo_and_search,
+    test_rename_right_after_leaving_keeps_the_picture,
     test_history_counts_like_the_main_counter,
     test_welcome_choice_opens_its_group,
     test_outline_word_counts_are_exact,
@@ -1492,7 +1997,7 @@ APP_TESTS = [
     test_essays_folder_can_move,
     test_gallery_groups,
 ]
-ENGINE_TESTS = [test_footnotes_not_counted, test_chart_with_wrong_column_still_builds, test_update_download_is_verified, test_arabic_reads_right_to_left, test_every_language_counts_words, test_word_count_rules_for_sections_and_titles, test_every_template_is_detected, test_science_graphs_have_error_bars]
+ENGINE_TESTS = [test_footnotes_not_counted, test_word_count_ignores_citation_style, test_typed_powers_become_superscripts, test_unprinted_tabs_stay_out_of_the_pdf, test_chart_with_wrong_column_still_builds, test_update_download_is_verified, test_arabic_reads_right_to_left, test_every_language_counts_words, test_word_count_rules_for_sections_and_titles, test_chicago_footnote_citations, test_studio_names_all_exist, test_python_names_all_exist, test_pdf_text_is_never_repeated, test_every_template_is_detected, test_science_graphs_have_error_bars]
 
 
 def main():
@@ -1515,6 +2020,16 @@ def main():
                 failed.append(test.__name__)
                 detail = str(error) if isinstance(error, AssertionError) else traceback.format_exc(limit=3)
                 print(f"  FAIL  {test.__name__[5:]}  {detail}")
+                if app is not None and test in APP_TESTS:
+                    try:
+                        import base64
+
+                        out = ROOT / "studio" / "tests" / "out"
+                        out.mkdir(exist_ok=True)
+                        shot = app.browser.send("Page.captureScreenshot", {"format": "png"})["data"]
+                        (out / f"{test.__name__[5:]}.png").write_bytes(base64.b64decode(shot))
+                    except Exception:
+                        pass
     finally:
         if app:
             app.close()

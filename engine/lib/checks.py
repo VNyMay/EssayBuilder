@@ -1068,7 +1068,9 @@ def run(path, source, pages=None, task=None, extra=None):
     has_title = bool(title_value) and normal(title_value) != normal(default_title) and not HINT_MARK.search(title_value)
     title_word = spec.get("title", "title")
     if spec and not (has_title or lead_ok()):
-        add("error", f"No {title_word}", header_line.get("title") or (lead_texts[0][0] if lead_texts else None))
+        still_default = bool(title_value) and normal(title_value) == normal(default_title)
+        text = f"Write your own {title_word} (it still says “{title_value}” from the template)" if still_default else f"No {title_word}"
+        add("error", text, header_line.get("title") or (lead_texts[0][0] if lead_texts else None))
     elif not title_value and not cfg.get("question"):
         add("error", "No title", compiler.front[0] if compiler.front else 1)
     else:

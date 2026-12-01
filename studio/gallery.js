@@ -133,7 +133,17 @@ async function openGallery(focusGroup = '') {
       });
       section.hidden = !shown;
     });
+    const none = Boolean(term) && sections.every((section) => section.hidden);
+    empty.hidden = !none;
+    if (none) {
+      const blank = cards.find((card) => card.dataset.template === '');
+      if (blank) {
+        blank.hidden = false;
+        blank.closest('.g-section').hidden = false;
+      }
+    }
   });
+  const empty = h('p', { class: 'g-empty', hidden: true, text: 'No matching templates' });
   search.addEventListener('keydown', (event) => {
     if (event.key === 'Enter') {
       const first = cards.find((card) => !card.hidden && !card.closest('[hidden]'));
@@ -152,6 +162,7 @@ async function openGallery(focusGroup = '') {
         search,
         h('button', { type: 'button', class: 'round g-close', title: 'Close (Esc)', html: icon('close', 18), onclick: closeGallery }),
       ),
+      empty,
       ...sections,
     ),
   );

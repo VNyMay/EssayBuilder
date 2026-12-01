@@ -13,6 +13,7 @@ from .kits import FIGURE_KEYS, KIT_DIRECTIVES, KITS
 from .fonts import parse_family
 from .inline import HARD_BREAK, attr, clean_math, escape, is_plain, plain, plain_math, render_inline
 from .labels import latex_to_text
+from .tabs import printed_lines
 from .tables import (
     decimals_map, format_cell, is_number, merge_spans, parse_pipe, pick_columns, pick_rows,
     read_delimited, read_file, sort_rows,
@@ -194,6 +195,7 @@ class Compiler(*KITS):
         else:
             raw = path.read_text(encoding="utf-8-sig").splitlines()
         if not stack:
+            raw = printed_lines(raw)
             self.main_lines = raw
         i = 0
         while i < len(raw):
@@ -616,8 +618,12 @@ class Compiler(*KITS):
             picture = self.cover_file("cover-image")
             if picture:
                 art = f'<div class="cv-art" style="background-image:url(&quot;{picture.as_uri()}&quot;)"></div>'
-            elif not self.cfg.get("cover-image", "").strip():
-                self.report.warn(name, "cover-style image needs 'cover-image: path/to/picture.jpg' (a plain colour is used instead)")
+            else:
+                if not self.cfg.get("cover-image", "").strip():
+                    self.report.warn(name, "cover-style image needs 'cover-image: path/to/picture.jpg' (a plain colour is used instead)")
+                if not self.cfg.get("cover-color", "").strip():
+                    colors.append("--cv-bg:#1f3a5f")
+                art = '<div class="cv-art"></div>'
         elif self.cfg.get("cover-image", "").strip():
             picture = self.cover_file("cover-image")
             if picture:
@@ -1163,7 +1169,12 @@ class Compiler(*KITS):
             style.append(style_css(extra, self, line.where))
         opts.finish(TEXT_KEYS)
         html = f'<div class="txt" style="{";".join(part for part in style if part)}">{self.sub_html(rest, line)}</div>'
-        self.emit(html if self.seen_heading else f"<!--WC-SKIP-->{html}<!--/WC-SKIP-->")
+        if self.seen_heading:
+            self.emit(html)
+        else:
+            self.emit("<!--WC-SKIP-->")
+            self.emit(html)
+            self.emit("<!--/WC-SKIP-->")
 
     def dir_eq_pair(self, args, body, line):
         self.ensure_section(line)

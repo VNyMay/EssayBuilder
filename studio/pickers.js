@@ -277,6 +277,9 @@ async function openFontPop(anchor, value, onPick, options = {}) {
   document.body.append(node);
   list.append(h('div', { class: 'fpop-empty', text: 'Loading fonts' }));
   placePop(node, anchor);
+  const k = typeof UI !== 'undefined' && UI.size ? UI.size : 1;
+  const over = node.getBoundingClientRect().bottom - (window.innerHeight - 8);
+  if (over > 0) list.style.height = `${Math.max(140, (list.getBoundingClientRect().height - over) / k)}px`;
   const watcher = new IntersectionObserver((entries) => {
     entries.forEach((entry) => {
       if (!entry.isIntersecting) return;

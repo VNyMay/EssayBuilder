@@ -58,7 +58,7 @@ function cmdItems() {
       const target = sourceTarget();
       add('Add source', 'References', () => openSourceLookup(target), 'doi isbn link url website book article video cite citation reference lookup find', 'sources');
     }
-    [['APA', 'apa'], ['MLA', 'mla'], ['Harvard', 'harvard'], ['Chicago', 'chicago'], ['IEEE', 'ieee']].forEach(([label, value]) => add(`Citation style ${label}`, 'References', () => setCitationStyle(value), 'references bibliography works cited sources cite', 'bibliography'));
+    [['APA', 'apa'], ['MLA', 'mla'], ['Harvard', 'harvard'], ['Chicago', 'chicago'], ['Chicago footnotes', 'chicago-notes'], ['IEEE', 'ieee']].forEach(([label, value]) => add(`Citation style ${label}`, 'References', () => setCitationStyle(value), 'references bibliography works cited sources cite', 'bibliography'));
     add('Undo', 'Edit', () => undo(-1), 'back', 'undo');
     add('Redo', 'Edit', () => undo(1), 'forward', 'redo');
     [['Fit width', 'fit'], ['Fit page', 'page'], ['75%', 0.75 * (96 / 72)], ['100%', 96 / 72], ['125%', 1.25 * (96 / 72)], ['150%', 1.5 * (96 / 72)], ['200%', 2 * (96 / 72)]].forEach(([label, value]) => {
@@ -66,6 +66,7 @@ function cmdItems() {
     });
     ['A4', 'Letter', 'A5', 'Legal'].forEach((paper) => add(`Paper ${paper}`, 'Page', () => setHeader('paper', paper), 'page size', 'page'));
     ['10', '11', '12', '13', '14'].forEach((size) => add(`Font size ${size}`, 'Page', () => setHeader('font-size', size), 'text size', 'textIcon'));
+    [['1', 'single'], ['1.15', ''], ['1.5', 'one and a half'], ['2', 'double']].forEach(([value, words]) => add(`Line spacing ${value}`, 'Page', () => setHeader('line-spacing', value), `spacing lines gap ${words}`, 'textIcon'));
     add('Contents page on', 'Page', () => setHeader('contents', 'yes'), 'table of contents toc', 'list');
     add('Contents page off', 'Page', () => setHeader('contents', 'no'), 'table of contents toc remove', 'list');
     add('Cover page on', 'Page', () => setHeader('cover', 'yes'), 'title page', 'cover');

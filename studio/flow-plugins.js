@@ -63,16 +63,26 @@ const FlowFind = () => TT.Extension.create({
 const FLOW_UNITS_KEY = new TT.PluginKey('flowUnits');
 const FLOW_UNIT_RX = new RegExp(String.raw`(?<![\p{L}\p{N}_.,])\d+(?:[.,]\d+)* (?:%|°C|°F|°|K|nm|µm|μm|mm|cm|m|km|mg|g|kg|µg|μg|ms|s|min|h|mL|ml|L|dm³|cm³|m³|m²|cm²|km²|mol|mmol|M|mM|J|kJ|MJ|W|kW|MW|N|kN|Pa|kPa|atm|Hz|kHz|MHz|GHz|V|mV|mA|Ω|kΩ|dB|ppm|KB|MB|GB|TB|kB|bit|bits|bytes|px|USD|EUR|GBP)(?![\p{L}\p{N}_²³])`, 'gu');
 
+const FLOW_POWER_RX = /(?<=[A-Za-z0-9)°])\^(-?\d+(?:\.\d+)?)(?![\w^]|\.\d)/g;
+
 function flowUnitDecos(node, pos) {
   const out = [];
   node.forEach((child, offset) => {
-    if (!child.isText || !/\d /.test(child.text)) return;
+    if (!child.isText || !/\d |\^/.test(child.text)) return;
     FLOW_UNIT_RX.lastIndex = 0;
     let match = FLOW_UNIT_RX.exec(child.text);
     while (match) {
       const from = pos + 1 + offset + match.index;
       out.push(TT.Decoration.inline(from, from + match[0].length, { class: 'unit-keep' }));
       match = FLOW_UNIT_RX.exec(child.text);
+    }
+    FLOW_POWER_RX.lastIndex = 0;
+    match = FLOW_POWER_RX.exec(child.text);
+    while (match) {
+      const from = pos + 1 + offset + match.index;
+      out.push(TT.Decoration.inline(from, from + 1, { class: 'pow-hat' }));
+      out.push(TT.Decoration.inline(from + 1, from + match[0].length, { nodeName: 'sup', class: 'pow' }));
+      match = FLOW_POWER_RX.exec(child.text);
     }
   });
   return out;
@@ -203,9 +213,11 @@ function flowHeadingNumbers(doc) {
   const set = S.settings || {};
   const on = !/^(no|off|false)$/i.test(String(set['heading-numbers'] || 'yes'));
   const out = [];
-  let h1 = 0;
-  let h2 = 0;
-  let numbered = false;
+  const start = tabsCounters();
+  let h1 = start.h1;
+  let h2 = start.h2;
+  let numbered = start.numbered;
+  if (FLOW.editor) FLOW.editor.view.dom.style.counterReset = `fdef fthm flem fprop fcor fex frem fnote ${start.notes}`;
   doc.forEach((node, offset) => {
     if (node.type.name !== 'heading' || node.attrs.level === 3) return;
     const title = node.textContent.trim().toLowerCase();
@@ -365,6 +377,7 @@ function flowMount() {
         return false;
       },
       handlePaste: (view, event) => flowPasteFiles(event) || flowPastePlain(view, event),
+      transformPasted: (slice, view) => (view && view.dragging ? slice : flowPastedIds(slice)),
       transformPastedHTML: (html) => flowWordLists(html)
         .replace(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi, (whole, attrs, inner) => `<a${attrs}>${inner.replace(/text-decoration(-line)?\s*:\s*underline\s*;?/gi, '').replace(/<\/?u>/gi, '')}</a>`)
         .replace(/color\s*:\s*(#1155cc|rgb\(17,\s*85,\s*204\)|#0563c1)\s*;?/gi, ''),
@@ -404,6 +417,13 @@ function flowMount() {
   (document.getElementById('bar') || document.body.lastChild).after(FLOW.bar);
   flowHandleMount();
   ['keydown', 'copy', 'cut', 'paste'].forEach((name) => FLOW.root.addEventListener(name, (event) => {
+    if (name === 'keydown' && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'z' && S.restored && S.restored.after === S.source && !FLOW.editor.can().undo()) {
+      event.preventDefault();
+      const back = S.restored.before;
+      restoreSource(back);
+      S.restored = null;
+      toast('Restore undone');
+    }
     if (name === 'keydown' && event.key === 'Escape') {
       if (FLOW.slash) flowSlashClose();
       else if (FLOW.pop) flowPopClose();

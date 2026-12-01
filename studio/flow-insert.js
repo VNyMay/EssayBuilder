@@ -277,6 +277,15 @@ function flowFindOpen(replace) {
     const box = h('div', { id: 'ffind' }, h('div', { class: 'ffind-row' }, more, input, count, caseBtn, up, down, close), swapRow);
     document.body.append(box);
     FLOW.find = { box, input, swap, count, caseBtn, swapRow, cs: false };
+    count.addEventListener('mousedown', (event) => {
+      if (!count.dataset.tab) return;
+      event.preventDefault();
+      tabsOpen(Number(count.dataset.tab));
+      FLOW.editor.view.dispatch(FLOW.editor.state.tr.setMeta(FLOW_FIND_KEY, { term: input.value, from: 0, cs: FLOW.find.cs, index: 0 }).setMeta('addToHistory', false));
+      flowFindCount();
+      flowFindReveal();
+      input.focus();
+    });
     const push = (meta) => {
       FLOW.editor.view.dispatch(FLOW.editor.state.tr.setMeta(FLOW_FIND_KEY, meta).setMeta('addToHistory', false));
       flowFindCount();
@@ -328,15 +337,18 @@ function flowFindOpen(replace) {
     });
     press(all, () => {
       const state = FLOW_FIND_KEY.getState(FLOW.editor.state);
-      if (!state.matches.length) return;
       let tr = FLOW.editor.state.tr;
       [...state.matches].reverse().forEach((match) => {
         tr = tr.insertText(flowCaseLike(tr.doc.textBetween(match.from, match.to, ' '), swap.value), match.from, match.to);
       });
-      const done = state.matches.length;
-      FLOW.editor.view.dispatch(tr);
+      const captions = flowReplaceInCaptions(tr, input.value, swap.value);
+      const done = state.matches.length + captions.count;
+      if (!done) return;
+      FLOW.editor.view.dispatch(captions.tr);
       flowFindCount();
-      toast(`Replaced ${done}`);
+      const elsewhere = tabsFindElsewhere(input.value, FLOW.find.cs);
+      if (elsewhere) toast(`Replaced ${done} in this tab. "${elsewhere.name}" has more`, false, [{ label: 'Open', run: () => count.dispatchEvent(new MouseEvent('mousedown')) }]);
+      else toast(`Replaced ${done}`);
     });
   }
   const { box, input } = FLOW.find;
@@ -356,15 +368,48 @@ function flowFindOpen(replace) {
 function flowCaseLike(found, word) {
   if (FLOW.find && FLOW.find.cs) return word;
   if (!word || !/[a-z]/i.test(found)) return word;
-  if (found.length > 1 && found === found.toUpperCase()) return word.toUpperCase();
-  if (found[0] === found[0].toUpperCase() && found[0] !== found[0].toLowerCase()) return word[0].toUpperCase() + word.slice(1);
+  const titled = found[0] !== found[0].toLowerCase() && found.slice(1) === found.slice(1).toLowerCase();
+  if (titled && word[0] === word[0].toLowerCase()) return word[0].toUpperCase() + word.slice(1);
   return word;
+}
+
+function flowReplaceInCaptions(tr, term, word) {
+  if (!term) return { tr, count: 0 };
+  const cs = FLOW.find && FLOW.find.cs;
+  const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const pattern = new RegExp(escaped, cs ? 'g' : 'gi');
+  const technical = /^\s*(id|src|file|image|images|width|height|align|wrap|size|scale|type|kind|style|x|y|columns?|data|colou?rs?|page|layout|font|bins|from|to|ref|format|shape|direction|mode|yerr|xerr|errors?|fit|range|min|max|step|ticks|grid|legend|stack|stacked|sort|unit|units|decimals|lang|language|theme|pages?|crop|zoom|border|background|bg|position)\s*:/i;
+  let count = 0;
+  let changed = false;
+  const prose = (text) => text.split(/(\{[^{}]*\}|@[\w:-]+|\]\([^)]*\)|https?:\/\/\S+)/).map((part, index) => (index % 2 ? part : part.replace(pattern, (hit) => {
+    count += 1;
+    changed = true;
+    return flowCaseLike(hit, word);
+  }))).join('');
+  let next = tr;
+  next.doc.forEach((node, offset) => {
+    if (node.type.name !== 'figureBlock') return;
+    const lines = String(node.attrs.src).split('\n');
+    changed = false;
+    const fixed = lines.map((line) => {
+      const bare = line.trim();
+      if (!bare || bare.startsWith(':::') || bare === '---' || bare.startsWith('```') || technical.test(line) || FLOW_IMAGE.test(bare)) return line;
+      const key = line.match(/^(\s*[^\s:|][^:|]*:\s)(.*)$/);
+      return key ? key[1] + prose(key[2]) : prose(line);
+    });
+    if (changed) next = next.setNodeMarkup(offset, null, { ...node.attrs, src: fixed.join('\n') });
+  });
+  return { tr: next, count };
 }
 
 function flowFindCount() {
   if (!FLOW.find || FLOW.find.box.hidden) return;
   const state = FLOW_FIND_KEY.getState(FLOW.editor.state);
-  FLOW.find.count.textContent = state.term ? (state.matches.length ? `${state.index + 1} of ${state.matches.length}` : 'No results') : '';
+  const elsewhere = state.term && !state.matches.length ? tabsFindElsewhere(state.term, FLOW.find.cs) : null;
+  FLOW.find.count.textContent = state.term ? (state.matches.length ? `${state.index + 1} of ${state.matches.length}` : elsewhere ? `In ${elsewhere.name}` : 'No results') : '';
+  FLOW.find.count.classList.toggle('jump', Boolean(elsewhere));
+  FLOW.find.count.dataset.tab = elsewhere ? String(elsewhere.index) : '';
+  FLOW.find.count.title = elsewhere ? 'Open that tab' : '';
 }
 
 function flowFindReveal() {

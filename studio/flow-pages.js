@@ -24,6 +24,7 @@ function flowStyle() {
   root.style.setProperty('--doc-font', docFont());
   root.style.setProperty('--lh', String(parseFloat(set['line-spacing']) || 1.8));
   root.style.setProperty('--flow-accent', set.accent || '#1f4e79');
+  root.classList.toggle('cite-notes', /^(chicago-notes|chicago-nb|chicago-notes-bibliography|notes|footnotes)$/i.test(String(set.citations || '').trim()));
   const heading = String(set['heading-font'] || '').trim();
   root.style.setProperty('--head-font', heading ? `"${heading.split(',')[0].trim()}",${docFont()}` : docFont());
   let tag = document.getElementById('flow-look');
@@ -172,6 +173,11 @@ function flowFrontPages(blocks, rectsOf) {
   const firstBody = rectsOf.reduce((low, rects) => (rects.length ? Math.min(low, rects[0].page) : low), Infinity);
   const count = Number.isFinite(firstBody) ? firstBody : 0;
   FLOW.frontCount = count;
+  if (tabsPageless() || !tabsEdges().first) {
+    FLOW.front.replaceChildren();
+    FLOW.front.hidden = true;
+    return;
+  }
   const items = [];
   const coverOn = typeof coverIsOn === 'function' && coverIsOn();
   const contentsOn = /^(yes|on|true)$/i.test(String(S.settings.contents || ''));
@@ -227,7 +233,10 @@ function flowPageLayout() {
       seen.add(rect.page);
     });
   });
-  return { first, last: S.pages.length - 1, breaks, ends, tops, firstTop: firstTop === null ? marginPt() : firstTop };
+  const edges = tabsEdges();
+  const used = entries.flatMap((entry) => entry.rects.map((rect) => rect.page));
+  const last = edges.last || !used.length ? S.pages.length - 1 : Math.max(...used);
+  return { first, last, breaks, ends, tops, firstTop: firstTop === null ? marginPt() : firstTop, cutTop: !edges.first, cutBottom: !edges.last };
 }
 
 function flowPageK(index) {
@@ -275,6 +284,8 @@ function flowSplitPos(item) {
 
 function flowMarkers() {
   if (!FLOW.marks || !FLOW.editor || !FLOW.on) return;
+  if (tabsPageless()) return tabsPaintPageless();
+  FLOW.sheet.classList.remove('pageless');
   const layout = flowPageLayout();
   if (!layout) {
     flowFitPages();
@@ -419,11 +430,15 @@ function flowPaintPages() {
     sheet.style.top = `${top}px`;
     sheet.style.height = `${page.h * scale * k}px`;
     sheet.style.width = `${page.w * scale * k}px`;
-    const head = Math.max(0, ((p in info.tops ? info.tops[p] : marginPt()) - 3) * scale * k);
-    const foot = (p in info.ends ? info.ends[p] + 3 : page.h - marginPt()) * scale * k;
-    const paint = (y, height) => {
+    const fullHead = Math.max(0, ((p in info.tops ? info.tops[p] : marginPt()) - 3) * scale * k);
+    const fullFoot = (p in info.ends ? info.ends[p] + 3 : page.h - marginPt()) * scale * k;
+    let head = fullHead;
+    let foot = fullFoot;
+    if (info.cutTop && p === info.first) head = Math.min(head, Math.max(0, marginPt() - 3) * scale * k);
+    if (info.cutBottom && p === info.last) foot = Math.max(foot, (page.h - marginPt()) * scale * k);
+    const paint = (y, height, other = false) => {
       if (height <= 1) return;
-      const band = h('div', { class: 'pg-band' });
+      const band = h('div', { class: `pg-band${other ? ' other' : ''}` });
       band.style.top = `${y}px`;
       band.style.height = `${height}px`;
       band.style.backgroundImage = `url("${page.url}")`;
@@ -432,6 +447,8 @@ function flowPaintPages() {
       sheet.append(band);
     };
     paint(0, head);
+    paint(head, fullHead - head, true);
+    paint(fullFoot, foot - fullFoot, true);
     paint(foot, page.h * scale * k - foot);
     sheets.push(sheet);
   }

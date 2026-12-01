@@ -139,6 +139,7 @@ function cvSaveOverlay() {
 }
 
 function cvSave() {
+  if (CV.essay && CV.essay !== S.path) return;
   if (CV.target && CV.target.kind === 'overlay') return cvSaveOverlay();
   if (CV.target) {
     setRangeLines(CV.target, [':::design', ...(CV.color ? [`color: ${CV.color}`] : []), ...CV.boxes.map((box) => `box: ${cvLine(box)}`), ':::']);
@@ -823,7 +824,7 @@ const CV_TEMPLATES = [
 
 function cvApplyTemplate(template) {
   cvSnapshot();
-  CV.boxes = template.boxes();
+  CV.boxes = typeof cvKeepContent === 'function' ? cvKeepContent(template.boxes()) : template.boxes();
   CV.sel = -1;
   cvSave();
   cvDraw();
@@ -1075,6 +1076,7 @@ function cvFieldMenu(anchor) {
 
 function openCoverFree() {
   if (CV.root) return;
+  CV.essay = S.path;
   cvLoad();
   if (!CV.boxes.length && !headerValue('cover-box')) CV.boxes = CV_TEMPLATES[1].boxes();
   closeEditor(true);
