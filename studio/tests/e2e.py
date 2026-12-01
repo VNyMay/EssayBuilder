@@ -882,6 +882,36 @@ def test_undo_after_restore_brings_everything_back(app):
     check(app.js("S.source") == before, "Ctrl+Z after a restore should bring back the text and the settings together")
 
 
+def test_equations_are_typed_visually(app):
+    app.fresh()
+    app.caret_to_paragraph("Early mechanised")
+    app.js("flowInsertTemplate(TEMPLATES.find((t) => t.id === 'equation'))")
+    app.wait("!!document.querySelector('#panel math-field')", 10, "the visual equation box")
+    box = app.js("(() => { const r = document.querySelector('#panel math-field').getBoundingClientRect(); return [r.left + 40, r.top + r.height / 2]; })()")
+    app.browser.click(*box)
+    app.js("document.querySelector('#panel math-field').executeCommand('selectAll')")
+    app.browser.key("Backspace")
+    for char in "x^2":
+        app.browser.press_text(char)
+    app.browser.key("ArrowRight")
+    for char in "+1/2":
+        app.browser.press_text(char)
+    app.settled()
+    typed = app.js("document.querySelector('#panel math-field').value")
+    check("$$ x^2+\\frac12 $$" in app.js("S.source"), f"typing x^2+1/2 should make a power and a fraction: {typed}")
+    app.js("closePanel()")
+    app.caret_to_paragraph("This matters")
+    app.browser.key("m", 2)
+    app.wait("!!document.querySelector('.finput math-field')", 10, "the visual box for maths in a sentence")
+    time.sleep(0.2)
+    for char in "a^2":
+        app.browser.press_text(char)
+    app.browser.key("Enter")
+    app.settled()
+    check("$a^2$" in app.js("S.source"), "maths in a sentence should be typed visually too")
+    check(not app.js("window.__errors || []"), f"no page errors: {app.js('window.__errors')}")
+
+
 def test_find_starts_at_the_caret(app):
     app.fresh()
     app.caret_to_paragraph("The consequence was")
@@ -1991,6 +2021,7 @@ APP_TESTS = [
     test_preview_switch_stays_put_and_typing_is_kept,
     test_customised_cover_keeps_everything,
     test_undo_after_restore_brings_everything_back,
+    test_equations_are_typed_visually,
     test_find_starts_at_the_caret,
     test_home_rename_delete_undo_and_search,
     test_rename_right_after_leaving_keeps_the_picture,

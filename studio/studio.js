@@ -3221,7 +3221,9 @@ function bind() {
     const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(event.target.tagName);
     const inEditor = Boolean(S.edit && S.edit.ta && S.edit.ta.isContentEditable && S.edit.ta.contains(event.target));
     const redoing = key === 'y' || (key === 'z' && event.shiftKey);
-    if ((event.ctrlKey || event.metaKey) && ['z', 'y'].includes(key) && inEditor && ((redoing ? S.edit.redos : S.edit.typed) || 0) > 0) {
+    if (event.target && event.target.tagName === 'MATH-FIELD' && ['z', 'y'].includes(key)) {
+      return;
+    } else if ((event.ctrlKey || event.metaKey) && ['z', 'y'].includes(key) && inEditor && ((redoing ? S.edit.redos : S.edit.typed) || 0) > 0) {
       return;
     } else if ((event.ctrlKey || event.metaKey) && key === 'z') {
       event.preventDefault();

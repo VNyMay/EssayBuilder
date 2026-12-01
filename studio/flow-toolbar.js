@@ -337,10 +337,10 @@ function flowColorMenu(anchor, key) {
   flowPlacePop(box, anchor);
 }
 
-function flowInputPop(anchor, { value = '', placeholder = '', preview = null, onDone, onRemove = null, multiline = false, keep = false }) {
+function flowInputPop(anchor, { value = '', placeholder = '', preview = null, onDone, onRemove = null, multiline = false, keep = false, math = false }) {
   flowPopClose();
   const box = h('div', { class: 'fmenu finput' });
-  const input = h(multiline ? 'textarea' : 'input', { type: 'text', class: 'fpop-input', spellcheck: multiline ? 'true' : 'false', placeholder });
+  let input = h(multiline ? 'textarea' : 'input', { type: 'text', class: 'fpop-input', spellcheck: multiline ? 'true' : 'false', placeholder });
   input.value = value;
   const show = h('div', { class: 'fpop-preview' });
   const paint = () => {
@@ -356,7 +356,7 @@ function flowInputPop(anchor, { value = '', placeholder = '', preview = null, on
     onDone(text);
   };
   input.addEventListener('input', paint);
-  input.addEventListener('keydown', (event) => {
+  const keys = (event) => {
     event.stopPropagation();
     if (event.key === 'Enter' && (!multiline || !event.shiftKey)) {
       event.preventDefault();
@@ -371,7 +371,8 @@ function flowInputPop(anchor, { value = '', placeholder = '', preview = null, on
       flowPopClose();
       FLOW.editor.commands.focus();
     }
-  });
+  };
+  input.addEventListener('keydown', keys);
   const row = h('div', { class: 'fpop-row' }, input);
   const ok = h('button', { type: 'button', class: 'fpop-ok', html: icon('check', 16), title: 'Done' });
   ok.addEventListener('mousedown', (event) => {
@@ -399,6 +400,25 @@ function flowInputPop(anchor, { value = '', placeholder = '', preview = null, on
     input.focus();
     input.select();
   }, 20);
+  if (!math || typeof loadMathlive !== 'function') return;
+  loadMathlive().then(() => {
+    if (!box.isConnected) return;
+    const field = document.createElement('math-field');
+    field.className = 'mf-field mf-inline';
+    field.setAttribute('math-virtual-keyboard-policy', 'manual');
+    field.value = mathStartTex([input.value]);
+    const plain = input;
+    Object.defineProperty(field, 'text', { get: () => field.value.replace(/\\placeholder(?:\[[^\]]*\])?\{[^{}]*\}/g, '') });
+    plain.replaceWith(field);
+    input = { get value() { return field.text; }, focus: () => field.focus(), select: () => field.executeCommand('selectAll') };
+    show.hidden = true;
+    field.addEventListener('keydown', keys);
+    field.addEventListener('input', () => {
+      plain.value = field.text;
+    });
+    field.focus();
+    field.executeCommand('moveToMathfieldEnd');
+  }).catch(() => {});
 }
 
 function flowCaretAnchor() {
@@ -418,6 +438,7 @@ function flowNewChip(kind) {
       placeholder: 'x^2 + sqrt(y)/2',
       keep: true,
       preview: (text) => (text.trim() ? mathHtml(text) : ''),
+      math: true,
       onDone: (text) => {
         if (!text.trim()) return FLOW.editor.commands.focus();
         flowPutChip(from, to, 'math', `$${text.trim()}$`, text.trim());
@@ -475,7 +496,7 @@ function flowChipPop(dom, pos) {
   };
   if (kind === 'math') {
     const body = src.replace(/^\$+|\$+$/g, '');
-    flowInputPop(dom, { value: body, preview: (text) => (text.trim() ? mathHtml(text) : ''), onDone: (text) => (text.trim() ? replace(`$${text.trim()}$`, text.trim()) : remove()), onRemove: remove });
+    flowInputPop(dom, { value: body, math: true, preview: (text) => (text.trim() ? mathHtml(text) : ''), onDone: (text) => (text.trim() ? replace(`$${text.trim()}$`, text.trim()) : remove()), onRemove: remove });
   } else if (kind === 'note' && src.startsWith('[^')) {
     FLOW.editor.commands.focus();
   } else if (kind === 'note') {

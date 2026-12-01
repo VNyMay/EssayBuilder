@@ -1,6 +1,10 @@
 {
-  "version": "2.0.0",
+  "version": "2.0.1",
   "items": [
+    [
+      "Equations without code",
+      "Type ^ for a power, / for a fraction or sqrt for a root and the boxes appear as you type. Works for equations on their own line and in a sentence (Ctrl+M)."
+    ],
     [
       "Document tabs",
       "Keep notes, drafts and research in their own tabs, like Google Docs. You choose which tabs print."
@@ -8,6 +12,10 @@
     [
       "Pages you can trust",
       "Write view lines up with the PDF page for page, even with Windows animations turned off."
+    ],
+    [
+      "Find essays faster",
+      "Search actions on the home screen finds your essays, templates and the sample."
     ],
     [
       "Science-ready",

@@ -1037,6 +1037,12 @@ class Handler(BaseHTTPRequestHandler):
             source = (ENGINE / "node_modules" / "asciimath2tex" / "dist" / "asciimath2tex.mjs").read_text(encoding="utf-8")
             source = source.replace("export{a as default};", ";window.AsciiMath=a;")
             return self.send_bytes(200, source.encode("utf-8"), "text/javascript; charset=utf-8")
+        if route.startswith("/vendor/mathlive/"):
+            base = ENGINE / "node_modules" / "mathlive"
+            file = (base / route[len("/vendor/mathlive/"):]).resolve()
+            if file.is_file() and base in file.parents and file.suffix in {".js", ".css", ".woff2", ".woff", ".ttf"}:
+                kinds = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf"}
+                return self.send_bytes(200, file.read_bytes(), kinds[file.suffix], {"Cache-Control": "max-age=86400"})
         if route.startswith("/vendor/katex/"):
             base = ENGINE / "node_modules" / "katex" / "dist"
             file = (base / route[len("/vendor/katex/"):]).resolve()
