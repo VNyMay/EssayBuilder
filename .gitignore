@@ -18,3 +18,12 @@ studio/studio.log
 studio/backups/
 studio/hidden.json
 installer/tools/
+studio/prefs.json
+studio/checks.json
+studio/update.json
+studio/exports.json
+studio/storage.json
+studio/thumbs/
+studio/deleted/
+studio/updates/
+studio/templates/
