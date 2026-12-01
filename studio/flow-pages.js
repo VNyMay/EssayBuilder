@@ -24,6 +24,7 @@ function flowStyle() {
   root.style.setProperty('--doc-font', docFont());
   root.style.setProperty('--lh', String(parseFloat(set['line-spacing']) || 1.8));
   root.style.setProperty('--flow-accent', set.accent || '#1f4e79');
+  root.classList.toggle('cite-notes', /^(chicago-notes|chicago-nb|chicago-notes-bibliography|notes|footnotes)$/i.test(String(set.citations || '').trim()));
   const heading = String(set['heading-font'] || '').trim();
   root.style.setProperty('--head-font', heading ? `"${heading.split(',')[0].trim()}",${docFont()}` : docFont());
   let tag = document.getElementById('flow-look');

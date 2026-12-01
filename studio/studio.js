@@ -1853,11 +1853,11 @@ const SETTING_FIELDS = [
   { key: 'list-of-figures', label: 'List of figures', spec: 'y', off: true },
   { key: 'list-of-tables', label: 'List of tables', spec: 'y', off: true },
   { group: 'References' },
-  { key: 'citations', label: 'Citation style', spec: [{ value: 'apa', label: 'APA 7' }, { value: 'mla', label: 'MLA 9' }, { value: 'harvard', label: 'Harvard' }, { value: 'chicago', label: 'Chicago' }, { value: 'ieee', label: 'IEEE' }] },
+  { key: 'citations', label: 'Citation style', spec: [{ value: 'apa', label: 'APA 7' }, { value: 'mla', label: 'MLA 9' }, { value: 'harvard', label: 'Harvard' }, { value: 'chicago', label: 'Chicago author-date' }, { value: 'chicago-notes', label: 'Chicago footnotes' }, { value: 'ieee', label: 'IEEE' }] },
 ];
 
 function citationTitle(style) {
-  return { mla: 'Works Cited', chicago: 'Bibliography' }[String(style || 'apa').toLowerCase()] || 'References';
+  return { mla: 'Works Cited', chicago: 'Bibliography', 'chicago-notes': 'Bibliography' }[String(style || 'apa').toLowerCase()] || 'References';
 }
 
 function headerSettings(source) {

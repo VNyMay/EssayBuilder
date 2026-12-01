@@ -81,6 +81,10 @@ const FlowChip = () => TT.Node.create({
     return ({ node, getPos }) => {
       const dom = chip(node.attrs.kind, node.attrs.src, flowChipLabel(node.attrs.kind, node.attrs.src, node.attrs.label));
       dom.classList.add('fchip');
+      if (node.attrs.kind === 'cite') {
+        dom.classList.toggle('narr', !String(node.attrs.src).startsWith('['));
+        dom.title = flowChipLabel(node.attrs.kind, node.attrs.src, node.attrs.label);
+      }
       if (node.attrs.kind === 'note') {
         dom.title = node.attrs.src.startsWith('[^') ? 'Footnote' : node.attrs.src.slice(2, -1);
         dom.textContent = '';

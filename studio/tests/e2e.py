@@ -1369,6 +1369,49 @@ def test_word_count_rules_for_sections_and_titles():
     check("<th class=\"r\">Trial 1</th>" in body and body.index("Trial 1") < body.index("</thead>"), "a second header row under merged cells must stay in the table head")
 
 
+def test_chicago_footnote_citations():
+    import re as _re
+
+    import build
+    from lib.parse import compile_text
+
+    src = (
+        "title: T\ncitations: chicago-notes\n---\n\n# Introduction\n\n"
+        "Savings vanished [@ferguson1996, p. 642]. Later [@ferguson1996, p. 650; @embassy1922]. As @feldman1993 [p. 255] shows, prices rose.\n\n"
+        "# Bibliography\n\n:::bibliography\n:::\n\n:::sources\n"
+        "@ferguson1996\ntype: book\nauthor: Ferguson, Niall\nyear: 1996\ntitle: Paper and Iron\npublisher: Cambridge University Press\ncity: Cambridge\n\n"
+        "@embassy1922\ntype: archive\nauthor: British Embassy Berlin\nyear: 1922\ntitle: Report on the financial situation\npublisher: National Archives\n\n"
+        "@feldman1993\ntype: book\nauthor: Feldman, Gerald D.\nyear: 1993\ntitle: The Great Disorder\npublisher: Oxford University Press\n:::\n"
+    )
+    _, _, body, _, report = compile_text(Path("t.txt"), src)
+    text = _re.sub(r"\s+", " ", _re.sub(r"<[^>]+>", " ", body))
+    check(not report.errors, f"footnote citations should build cleanly: {report.errors}")
+    check("Niall Ferguson, Paper and Iron (Cambridge: Cambridge University Press, 1996), 642." in text, f"the first note should be a full note: {text[-600:]}")
+    check("Ferguson, Paper and Iron , 650; British Embassy Berlin," in text, f"later notes should be short and grouped: {text[-600:]}")
+    check("As Feldman" in text and "(1993)" not in text.split("Bibliography")[0], "a narrative citation should keep the name in the sentence without a bracket")
+    check('vanished.<span class="cn">' in body, "the note number should follow the full stop")
+    check(build.body_words(body) == 9, f"note numbers and notes should not count: {build.body_words(body)}")
+
+
+def test_studio_names_all_exist():
+    here = Path(__file__).resolve().parent
+    if not (here / "node_modules" / "typescript").is_dir():
+        subprocess.run(["npm", "install", "--no-audit", "--no-fund"], cwd=here, check=True, capture_output=True, shell=os.name == "nt")
+    done = subprocess.run(["node", str(here / "names.mjs")], capture_output=True, text=True, encoding="utf-8")
+    check(done.returncode == 0, f"every name used in studio scripts must exist:\n{done.stdout[-1500:]}{done.stderr[-500:]}")
+
+
+def test_python_names_all_exist():
+    import importlib.util
+
+    if importlib.util.find_spec("pyflakes") is None:
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "pyflakes"], check=True, capture_output=True)
+    files = [str(path) for folder in (ROOT / "studio", ROOT / "engine", ROOT / "engine" / "lib", ROOT / "engine" / "lib" / "kits") for path in sorted(folder.glob("*.py"))]
+    done = subprocess.run([sys.executable, "-m", "pyflakes", *files], capture_output=True, text=True, encoding="utf-8")
+    bad = [line for line in done.stdout.splitlines() if "undefined name" in line or "referenced before assignment" in line or "redefinition of unused" in line]
+    check(not bad, "every name used in the Python code must exist:\n" + "\n".join(bad[:20]))
+
+
 def test_every_template_is_detected():
     import contextlib
     import io
@@ -1492,7 +1535,7 @@ APP_TESTS = [
     test_essays_folder_can_move,
     test_gallery_groups,
 ]
-ENGINE_TESTS = [test_footnotes_not_counted, test_chart_with_wrong_column_still_builds, test_update_download_is_verified, test_arabic_reads_right_to_left, test_every_language_counts_words, test_word_count_rules_for_sections_and_titles, test_every_template_is_detected, test_science_graphs_have_error_bars]
+ENGINE_TESTS = [test_footnotes_not_counted, test_chart_with_wrong_column_still_builds, test_update_download_is_verified, test_arabic_reads_right_to_left, test_every_language_counts_words, test_word_count_rules_for_sections_and_titles, test_chicago_footnote_citations, test_studio_names_all_exist, test_python_names_all_exist, test_every_template_is_detected, test_science_graphs_have_error_bars]
 
 
 def main():

@@ -10,7 +10,7 @@ const HELP_QUESTIONS = [
   ['How do I hand in a Word file?', 'Use the arrow next to Export PDF and pick Word document.'],
   ['Is what I see what I hand in?', 'Yes. The pages you write on are the pages of your PDF, with the same breaks, page numbers and footnotes. They settle a moment after you stop typing.'],
   ['Is my work saved?', 'Yes, as you type. Nothing is lost if the app closes.'],
-  ['How do I change the citation style (APA, MLA, Harvard, Chicago, IEEE)?', 'Open Design, Fonts, margins and page, and pick the Citation style. Every citation and the reference list change at once.'],
+  ['How do I change the citation style (APA, MLA, Harvard, Chicago, IEEE)?', 'Open Design, Fonts, margins and page, and pick the Citation style. Every citation and the reference list change at once. Chicago footnotes turns every citation into a numbered footnote, the style most History essays use.'],
   ['How do I leave an appendix or a section out of the word count?', 'Start the heading with Appendix and it is left out automatically, like References. For any other section, open the heading text style menu and untick Counts toward the word limit.'],
   ['How do I add an appendix?', 'Add a heading at the end that starts with Appendix, for example Appendix A: Raw data. It is not numbered and not counted.'],
   ['How do I refer to a figure or table?', 'Type @ and pick the figure or table. The number updates by itself when things move.'],

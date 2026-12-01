@@ -147,7 +147,7 @@ function flowCiteCard(anchor, pos, focusPage = false) {
     });
   });
   const style = String((typeof headerValue === 'function' && headerValue('citations')) || (S.settings && S.settings.citations) || 'apa').toLowerCase();
-  const samples = { mla: ['(Smith 45)', 'Smith (45)'], chicago: ['(Smith 2020, 45)', 'Smith (2020, 45)'], ieee: ['[1, p. 45]', 'Smith [1, p. 45]'] };
+  const samples = { mla: ['(Smith 45)', 'Smith (45)'], chicago: ['(Smith 2020, 45)', 'Smith (2020, 45)'], 'chicago-notes': ['footnote ¹', 'Smith ¹'], ieee: ['[1, p. 45]', 'Smith [1, p. 45]'] };
   const [brackets, sentence] = samples[style] || ['(Smith, 2020, p. 45)', 'Smith (2020, p. 45)'];
   const plain = (text) => {
     const shown = parts.items[0] ? parts.items[0].page.trim() : '';
@@ -158,7 +158,7 @@ function flowCiteCard(anchor, pos, focusPage = false) {
   const paintForms = () =>
     seg.replaceChildren(
       ...[
-        { sentence: false, text: 'In brackets', example: plain(brackets) },
+        { sentence: false, text: style === 'chicago-notes' ? 'As a footnote' : 'In brackets', example: plain(brackets) },
         { sentence: true, text: 'Name in my sentence', example: plain(sentence) },
       ].map((form) => {
         const button = h('button', { type: 'button', class: `fcite-form${parts.sentence === form.sentence ? ' on' : ''}` }, h('b', { text: form.text }), h('span', { text: form.example }));

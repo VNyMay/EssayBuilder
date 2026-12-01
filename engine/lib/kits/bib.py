@@ -24,12 +24,26 @@ class Kit:
         if not hasattr(self, "bib_entries"):
             self.bib_entries, self.bib_cites, self.bib_marks, self.bib_all = {}, [], 0, False
             self.cite_map = {}
+            self.bib_notes, self.bib_names = set(), set()
         return self.bib_entries
+
+    def cite_style(self):
+        style = self.cfg.get("citations", "apa").strip().lower()
+        return citations.ALIASES.get(style, style)
 
     def add_cite(self, raw, narrative, where):
         self.bib_state()
         self.bib_cites.append((raw, narrative, where))
-        return f"{MARK}{len(self.bib_cites) - 1}{MARK}"
+        token = f"{MARK}{len(self.bib_cites) - 1}{MARK}"
+        if self.cite_style() in citations.NOTE_STYLES and hasattr(self, "note_marker") and not getattr(self, "in_note", False):
+            if narrative:
+                self.bib_names.add(len(self.bib_cites) - 1)
+                self.bib_cites.append((raw, False, where))
+                self.bib_notes.add(len(self.bib_cites) - 1)
+                return token + f'<span class="cn">{self.note_marker(None, f"{MARK}{len(self.bib_cites) - 1}{MARK}", where)}</span>'
+            self.bib_notes.add(len(self.bib_cites) - 1)
+            return f'<span class="cn">{self.note_marker(None, token, where)}</span>'
+        return token
 
     def load_source_file(self):
         name = self.cfg.get("sources", "").strip()
@@ -95,17 +109,34 @@ class Kit:
             parsed.append(good)
         if style in {"apa", "harvard", "chicago"}:
             citations.assign_suffixes(cited)
+        noted = set()
+        notes = getattr(self, "bib_notes", set())
+        names = getattr(self, "bib_names", set())
         def swap(match):
             index = int(match.group(1))
             raw, narrative, _ = self.bib_cites[index]
             items = parsed[index]
             if not items:
                 return raw if narrative else '<span class="bad">[source?]</span>'
+            if index in names:
+                return " and ".join(citations.note_names(entries[key].authors, True) or entries[key].get("title") for key, _, _ in items)
+            if index in notes or (style in citations.NOTE_STYLES and not narrative):
+                parts = []
+                for key, _, locator in items:
+                    first = key not in noted
+                    noted.add(key)
+                    parts.append(citations.chicago_note(entries[key], locator, first).rstrip("."))
+                shown = "; ".join(parts) + "."
+                self.cite_map.setdefault(f"[{raw}]", re.sub(r"<[^>]+>", "", shown))
+                return shown
             shown = citations.cite_group(items, entries, style, order, narrative)
             label = re.sub(r"^(@[^,]+),\s*(.+)$", r"\1 [\2]", raw) if narrative else f"[{raw}]"
             self.cite_map[label] = re.sub(r"<[^>]+>", "", shown)
             return shown if narrative else f"<!--cite-->{shown}<!--/cite-->"
         text = re.sub(f"{MARK}(\\d+){MARK}", swap, text)
+        if style in citations.NOTE_STYLES:
+            text = re.sub(r'\s+(<span class="cn">)', r"\1", text)
+            text = re.sub(r'(<span class="cn"><sup class="fnr"[^>]*>(?:<a [^>]*>)?\d+(?:</a>)?</sup></span>)([.,;:?!])', r"\2\1", text)
         shown = list(entries.values()) if self.bib_all else cited
         if style == "ieee":
             shown = sorted(shown, key=lambda e: e.number or 10**6)
