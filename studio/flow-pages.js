@@ -173,6 +173,11 @@ function flowFrontPages(blocks, rectsOf) {
   const firstBody = rectsOf.reduce((low, rects) => (rects.length ? Math.min(low, rects[0].page) : low), Infinity);
   const count = Number.isFinite(firstBody) ? firstBody : 0;
   FLOW.frontCount = count;
+  if (tabsPageless() || !tabsEdges().first) {
+    FLOW.front.replaceChildren();
+    FLOW.front.hidden = true;
+    return;
+  }
   const items = [];
   const coverOn = typeof coverIsOn === 'function' && coverIsOn();
   const contentsOn = /^(yes|on|true)$/i.test(String(S.settings.contents || ''));
@@ -228,7 +233,10 @@ function flowPageLayout() {
       seen.add(rect.page);
     });
   });
-  return { first, last: S.pages.length - 1, breaks, ends, tops, firstTop: firstTop === null ? marginPt() : firstTop };
+  const edges = tabsEdges();
+  const used = entries.flatMap((entry) => entry.rects.map((rect) => rect.page));
+  const last = edges.last || !used.length ? S.pages.length - 1 : Math.max(...used);
+  return { first, last, breaks, ends, tops, firstTop: firstTop === null ? marginPt() : firstTop, cutTop: !edges.first, cutBottom: !edges.last };
 }
 
 function flowPageK(index) {
@@ -276,6 +284,8 @@ function flowSplitPos(item) {
 
 function flowMarkers() {
   if (!FLOW.marks || !FLOW.editor || !FLOW.on) return;
+  if (tabsPageless()) return tabsPaintPageless();
+  FLOW.sheet.classList.remove('pageless');
   const layout = flowPageLayout();
   if (!layout) {
     flowFitPages();
@@ -420,8 +430,10 @@ function flowPaintPages() {
     sheet.style.top = `${top}px`;
     sheet.style.height = `${page.h * scale * k}px`;
     sheet.style.width = `${page.w * scale * k}px`;
-    const head = Math.max(0, ((p in info.tops ? info.tops[p] : marginPt()) - 3) * scale * k);
-    const foot = (p in info.ends ? info.ends[p] + 3 : page.h - marginPt()) * scale * k;
+    let head = Math.max(0, ((p in info.tops ? info.tops[p] : marginPt()) - 3) * scale * k);
+    let foot = (p in info.ends ? info.ends[p] + 3 : page.h - marginPt()) * scale * k;
+    if (info.cutTop && p === info.first) head = Math.min(head, Math.max(0, marginPt() - 3) * scale * k);
+    if (info.cutBottom && p === info.last) foot = Math.max(foot, (page.h - marginPt()) * scale * k);
     const paint = (y, height) => {
       if (height <= 1) return;
       const band = h('div', { class: 'pg-band' });

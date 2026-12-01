@@ -265,7 +265,10 @@ def test_pages_line_up_with_pdf(app):
         app.browser.send("DOM.enable")
         app.browser.send("CSS.enable")
         fonts =app.browser.send("CSS.getPlatformFontsForNode", {"nodeId": app.browser.send("DOM.querySelector", {"nodeId": app.browser.send("DOM.getDocument")["root"]["nodeId"], "selector": ".flow-doc p"})["nodeId"]})
-        check(False, f"pages start in the wrong place (page, px off): {off}; drift {app.js(BLOCK_DRIFT)}; fonts {fonts.get('fonts')}")
+        gaps = app.js("FLOW.gaps.map((gap) => [gap.kind, gap.page, Math.round(parseFloat(gap.el.style.height) || 0), gap.el.isConnected])")
+        app.js("flowFitPages(); 0")
+        refit = [item for item in app.js(PAGE_STARTS) if abs(item[1]) > 2]
+        check(False, f"pages start in the wrong place (page, px off): {off}; drift {app.js(BLOCK_DRIFT)}; fonts {fonts.get('fonts')}; gaps {gaps}; after a full refit {refit}; scroll {app.js('[document.querySelector(\"#scroll\").scrollTop, innerWidth, innerHeight, devicePixelRatio]')}")
     outside = app.js(OUTSIDE_PAGES)
     check(not outside, f"text outside the pages: {outside}")
 
@@ -1431,6 +1434,28 @@ def test_word_count_rules_for_sections_and_titles():
     check("<th class=\"r\">Trial 1</th>" in body and body.index("Trial 1") < body.index("</thead>"), "a second header row under merged cells must stay in the table head")
 
 
+def test_unprinted_tabs_stay_out_of_the_pdf():
+    import build
+    from lib.parse import compile_text
+
+    src = (
+        "title: T\n---\n\n%% tab: Main\n\n# Introduction\n\none two three [@smith2020]\n\n"
+        "%% tab: Notes {print=no icon=📝}\n\n# Secret plan\n\nfour five six seven\n\n:::sources\n@smith2020\nauthor: Smith, John\ntitle: A Book\nyear: 2020\n:::\n\n"
+        "%% tab: Conclusion {level=2}\n\n# Conclusion\n\neight nine\n\n# References\n\n:::bibliography\n:::\n"
+    )
+    compiler, _, body, _, report = compile_text(Path("t.txt"), src, True)
+    check("Secret" not in body and "seven" not in body, "an unprinted tab must not reach the PDF")
+    check("Conclusion" in body and "Smith" in body, "printed tabs and sources kept in an unprinted tab must still work")
+    without = src.replace("# Secret plan\n\nfour five six seven\n\n", "")
+    _, _, plain, _, _ = compile_text(Path("t.txt"), without)
+    check(build.body_words(body) == build.body_words(plain), f"only printed tabs count: {build.body_words(body)} vs {build.body_words(plain)}")
+    check(not report.errors, f"no errors expected: {report.errors}")
+    lines = src.splitlines()
+    starts = {item["start"]: item["kind"] for item in compiler.ranges}
+    conclusion = next(i + 1 for i, line in enumerate(lines) if line == "# Conclusion")
+    check(starts.get(conclusion) == "heading", f"line numbers must stay exact after an unprinted tab: {starts}")
+
+
 def test_chicago_footnote_citations():
     import re as _re
 
@@ -1553,6 +1578,75 @@ def test_gallery_groups(app):
     check(app.js("!galleryOpen()"), "Escape should close the gallery")
 
 
+def test_tabs_keep_notes_out_and_pages_right(app):
+    app.fresh()
+    app.js("localStorage.setItem('studio.outline', '1'); renderOutline()")
+    words = app.js("S.words")
+    app.js("tabsAdd()")
+    app.wait("TABS.renaming && document.activeElement.classList.contains('tab-rename')", 5, "the new tab name to be editable")
+    app.js("const box = document.activeElement; box.value = 'Research notes'; box.blur()")
+    app.js("FLOW.editor.commands.focus(); FLOW.editor.commands.insertContent('Secret planning words go here')")
+    app.settled()
+    marks = [line for line in app.js("S.source").splitlines() if line.startswith("%% tab")]
+    check(marks == ["%% tab: Main", "%% tab: Research notes {print=no}"], f"tabs should be saved in the essay: {marks}")
+    check(app.js("FLOW.sheet.classList.contains('pageless') && !document.querySelector('.pg-sheet')"), "an unprinted tab should be one plain page")
+    check(app.js("S.words") == words, "an unprinted tab must not count")
+    check("Newcomen" not in app.js("FLOW.editor.state.doc.textContent"), "the notes tab should only show its own text")
+    app.js("tabsOpen(0)")
+    app.settled()
+    check(app.js("FLOW.editor.state.doc.textContent.includes('Newcomen') && !FLOW.editor.state.doc.textContent.includes('Secret')"), "the main tab should show the essay")
+    check(not [item for item in app.js(PAGE_STARTS) if abs(item[1]) > 2], f"pages out of line after switching tabs: {app.js(PAGE_STARTS)}")
+    check(not app.js(OUTSIDE_PAGES), f"text outside the pages: {app.js(OUTSIDE_PAGES)}")
+    app.caret_to_paragraph("Early mechanised")
+    app.js("FLOW.editor.commands.insertContent(' Mills kept growing.')")
+    app.settled()
+    source = app.js("S.source")
+    check("Mills kept growing." in source and "Secret planning words go here" in source, "editing one tab must keep the other")
+    check(source.index("Mills kept growing.") < source.index("%% tab: Research notes"), "main text must stay in the main tab")
+    app.js("tabsSetPrint(1, true)")
+    app.settled()
+    app.js("tabsOpen(1)")
+    app.settled()
+    check(app.js("!FLOW.sheet.classList.contains('pageless') && document.querySelectorAll('.pg-sheet').length > 0"), "a printed tab should show its pages")
+    check(not app.js(OUTSIDE_PAGES), f"printed tab text outside the pages: {app.js(OUTSIDE_PAGES)}")
+    check(app.js("FLOW.front.hidden"), "the cover belongs to the first tab only")
+    app.js("tabsDelete(1)")
+    app.settled()
+    check("%% tab" not in app.js("S.source"), "one plain tab left should leave a plain essay")
+    check(app.errors() == "[]", f"page errors: {app.errors()}")
+
+
+def test_tabs_move_nest_and_jump(app):
+    app.fresh()
+    app.js("localStorage.setItem('studio.outline', '1'); renderOutline()")
+    for _ in range(3):
+        app.js("tabsAdd()")
+        app.wait("TABS.renaming && document.activeElement.classList.contains('tab-rename')", 5, "the new tab name to be editable")
+        app.js("document.activeElement.blur()")
+    names = lambda: [line for line in app.js("S.source").splitlines() if line.startswith("%% tab")]
+    app.js("tabsMove(3, 1, 'inside')")
+    app.js("tabsMove(3, 0, 'before')")
+    marks = names()
+    check(marks == ["%% tab: Tab 3 {print=no}", "%% tab: Main", "%% tab: Tab 2 {print=no}", "%% tab: Tab 4 {level=2 print=no}"], f"moves should reorder and nest: {marks}")
+    check(app.js("TABS.index") == 3 and app.js("FLOW.editor.state.doc.textContent") == "", "the open tab should stay open after moving")
+    app.js("tabsOpen(1)")
+    app.js("tabsMove(2, 3, 'after')")
+    check(names() == marks, "a tab cannot move into its own subtab")
+    app.js("tabsMove(3, 2, 'after')")
+    marks = names()
+    check(marks[2:] == ["%% tab: Tab 2 {print=no}", "%% tab: Tab 4 {print=no}"], f"moving a subtab after its parent: {marks}")
+    check(app.js("TABS.index") == 1 and app.js("FLOW.editor.state.doc.textContent.includes('Newcomen')"), "the main tab should stay open")
+    app.js("tabsRenameTo(0, 'Planning'); tabsSetIcon(0, '📌')")
+    check(names()[0] == "%% tab: Planning {print=no icon=📌}", f"rename and emoji: {names()}")
+    app.js("tabsOpen(0)")
+    line = app.js("S.source.split('\\n').findIndex((l) => l.startsWith('# Conclusion')) + 1")
+    app.js(f"scrollToRange({{ start: {line}, end: {line}, kind: 'heading' }})")
+    check(app.js("TABS.index") == 1 and app.js("FLOW.editor.state.doc.textContent.includes('Newcomen')"), "jumping to a line should open its tab")
+    app.settled()
+    check(not app.js(OUTSIDE_PAGES), f"text outside the pages: {app.js(OUTSIDE_PAGES)}")
+    check(app.errors() == "[]", f"page errors: {app.errors()}")
+
+
 def test_science_graphs_have_error_bars():
     with tempfile.TemporaryDirectory() as folder:
         folder = Path(folder)
@@ -1583,6 +1677,8 @@ def test_chart_with_wrong_column_still_builds():
 
 APP_TESTS = [
     test_opens_in_write_view,
+    test_tabs_keep_notes_out_and_pages_right,
+    test_tabs_move_nest_and_jump,
     test_pages_line_up_with_pdf,
     test_typing_keeps_text_on_pages,
     test_reopens_where_you_left_off,
@@ -1641,7 +1737,7 @@ APP_TESTS = [
     test_essays_folder_can_move,
     test_gallery_groups,
 ]
-ENGINE_TESTS = [test_footnotes_not_counted, test_chart_with_wrong_column_still_builds, test_update_download_is_verified, test_arabic_reads_right_to_left, test_every_language_counts_words, test_word_count_rules_for_sections_and_titles, test_chicago_footnote_citations, test_studio_names_all_exist, test_python_names_all_exist, test_pdf_text_is_never_repeated, test_every_template_is_detected, test_science_graphs_have_error_bars]
+ENGINE_TESTS = [test_footnotes_not_counted, test_unprinted_tabs_stay_out_of_the_pdf, test_chart_with_wrong_column_still_builds, test_update_download_is_verified, test_arabic_reads_right_to_left, test_every_language_counts_words, test_word_count_rules_for_sections_and_titles, test_chicago_footnote_citations, test_studio_names_all_exist, test_python_names_all_exist, test_pdf_text_is_never_repeated, test_every_template_is_detected, test_science_graphs_have_error_bars]
 
 
 def main():

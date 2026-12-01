@@ -13,6 +13,7 @@ from .kits import FIGURE_KEYS, KIT_DIRECTIVES, KITS
 from .fonts import parse_family
 from .inline import HARD_BREAK, attr, clean_math, escape, is_plain, plain, plain_math, render_inline
 from .labels import latex_to_text
+from .tabs import printed_lines
 from .tables import (
     decimals_map, format_cell, is_number, merge_spans, parse_pipe, pick_columns, pick_rows,
     read_delimited, read_file, sort_rows,
@@ -194,6 +195,7 @@ class Compiler(*KITS):
         else:
             raw = path.read_text(encoding="utf-8-sig").splitlines()
         if not stack:
+            raw = printed_lines(raw)
             self.main_lines = raw
         i = 0
         while i < len(raw):

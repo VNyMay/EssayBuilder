@@ -9,6 +9,8 @@ const FLOW = {
   front: null,
   bar: null,
   header: [],
+  before: [],
+  after: [],
   lastSource: null,
   map: [],
   crops: new Map(),
@@ -61,8 +63,13 @@ function flowSplit(source) {
   const all = flowLines(source);
   const cut = flowHeaderCut(all);
   const header = cut >= 0 ? all.slice(0, cut + 1) : [];
-  const body = cut >= 0 ? all.slice(cut + 1) : all;
-  return { header, blocks: flowBlocks(body, header.length) };
+  const tab = tabsPart(all, cut);
+  if (!tab) {
+    const body = cut >= 0 ? all.slice(cut + 1) : all;
+    return { header, before: header, after: [], blocks: flowBlocks(body, header.length) };
+  }
+  const before = all.slice(0, tab.from);
+  return { header, before, after: all.slice(tab.to), blocks: flowBlocks(all.slice(tab.from, tab.to), before.length) };
 }
 
 function flowStarts(text) {
@@ -493,7 +500,7 @@ function flowSerialize() {
   const doc = FLOW.editor.state.doc;
   const body = [];
   const map = [];
-  const head = FLOW.header.length;
+  const head = FLOW.before.length;
   doc.forEach((node, offset, index) => {
     const lines = flowNodeLines(node);
     if (!lines.length) {
@@ -505,7 +512,8 @@ function flowSerialize() {
     body.push(...lines);
     map.push({ start, end: start + lines.length - 1, kind: node.type.name === 'figureBlock' ? node.attrs.kind : node.type.name, uid: node.attrs.uid, index, offset });
   });
-  const source = `${[...FLOW.header, ...(head ? [''] : []), ...body].join('\n')}\n`;
+  const text = [...FLOW.before, ...(head ? [''] : []), ...body, ...(FLOW.after.length ? ['', ...FLOW.after] : [])].join('\n');
+  const source = FLOW.after.length ? text.replace(/\n*$/, '\n') : `${text}\n`;
   return { source, map };
 }
 
@@ -574,8 +582,10 @@ function flowNextUid() {
 }
 
 function flowLoad() {
-  const { header, blocks } = flowSplit(S.source);
+  const { header, before, after, blocks } = flowSplit(S.source);
   FLOW.header = header;
+  FLOW.before = before;
+  FLOW.after = after;
   FLOW.pulling = true;
   const doc = flowDocFrom(blocks);
   const fresh = FLOW.editor.state.constructor.create({ doc, plugins: FLOW.editor.state.plugins });
@@ -591,8 +601,10 @@ function flowLoad() {
 
 function flowPull() {
   if (!FLOW.editor || S.source === FLOW.lastSource) return;
-  const { header, blocks } = flowSplit(S.source);
+  const { header, before, after, blocks } = flowSplit(S.source);
   FLOW.header = header;
+  FLOW.before = before;
+  FLOW.after = after;
   const doc = FLOW.editor.state.doc;
   const nodes = [];
   doc.forEach((node, offset) => {

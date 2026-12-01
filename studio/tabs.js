@@ -1,0 +1,511 @@
+const TAB_LINE = /^%%\s*tab\s*:\s*(.*?)\s*(?:\{([^{}]*)\})?\s*$/i;
+const TAB_EMOJI = ['📄', '📝', '📚', '📖', '🔖', '📌', '📎', '🗂️', '📊', '📈', '🧪', '🔬', '🧮', '🌍', '🏛️', '⚖️', '💡', '❓', '✅', '⭐', '🎯', '🧠', '💬', '✏️', '🔍', '🧩', '🎨', '🎵', '💻', '⚙️', '🕰️', '🌱'];
+const TABS = { index: 0, where: {}, closed: new Set(), drag: null, renaming: false, cache: null };
+
+Object.assign(ICON_SET, {
+  eyeOff: '<path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49" /> <path d="M14.084 14.158a3 3 0 0 1-4.242-4.242" /> <path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143" /> <path d="m2 2 20 20" />',
+  smile: '<circle cx="12" cy="12" r="10" /> <path d="M8 14s1.5 2 4 2 4-2 4-2" /> <line x1="9" x2="9.01" y1="9" y2="9" /> <line x1="15" x2="15.01" y1="9" y2="9" />',
+  pencil: '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" /> <path d="m15 5 4 4" />',
+  printer: '<path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" /> <path d="M6 9V3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v6" /> <rect x="6" y="14" width="12" height="8" rx="1" />',
+  subtab: '<polyline points="15 10 20 15 15 20" /> <path d="M4 4v7a4 4 0 0 0 4 4h12" />',
+});
+
+function tabOptions(text) {
+  const found = {};
+  String(text || '').split(/\s+/).filter(Boolean).forEach((token) => {
+    const [key, ...rest] = token.split('=');
+    found[key.toLowerCase()] = rest.join('=');
+  });
+  return {
+    level: Math.max(1, Math.min(3, parseInt(found.level, 10) || 1)),
+    print: !/^(no|off|false|0)$/i.test(found.print || ''),
+    icon: found.icon || '',
+  };
+}
+
+function tabLine(tab) {
+  const opts = [];
+  if (tab.level > 1) opts.push(`level=${tab.level}`);
+  if (!tab.print) opts.push('print=no');
+  if (tab.icon) opts.push(`icon=${tab.icon}`);
+  return `%% tab: ${tab.name}${opts.length ? ` {${opts.join(' ')}}` : ''}`;
+}
+
+function tabsFrom(all, cut) {
+  const tabs = [];
+  for (let i = cut + 1; i < all.length; i += 1) {
+    const match = all[i].match(TAB_LINE);
+    if (match) tabs.push({ line: i, name: match[1].trim() || 'Untitled tab', ...tabOptions(match[2]) });
+  }
+  let level = 0;
+  tabs.forEach((tab, i) => {
+    tab.index = i;
+    tab.from = tab.line + 1;
+    tab.to = i + 1 < tabs.length ? tabs[i + 1].line : all.length;
+    tab.level = Math.min(tab.level, level + 1);
+    level = tab.level;
+  });
+  return tabs;
+}
+
+function tabsList(source = S.source) {
+  const text = source || '';
+  if (TABS.cache && TABS.cache.text === text) return TABS.cache.info;
+  const all = flowLines(text);
+  const cut = flowHeaderCut(all);
+  const info = { all, cut, tabs: tabsFrom(all, cut) };
+  TABS.cache = { text, info };
+  return info;
+}
+
+function tabsClamp(count) {
+  TABS.index = Math.max(0, Math.min(TABS.index, count - 1));
+  return TABS.index;
+}
+
+function tabsPart(all, cut) {
+  const tabs = tabsFrom(all, cut);
+  if (!tabs.length) return null;
+  return tabs[tabsClamp(tabs.length)];
+}
+
+function tabsActive() {
+  const { tabs } = tabsList();
+  return tabs.length ? tabs[tabsClamp(tabs.length)] : null;
+}
+
+function tabsPageless() {
+  const tab = tabsActive();
+  return Boolean(tab && !tab.print);
+}
+
+function tabsEdges() {
+  const { tabs } = tabsList();
+  if (!tabs.length) return { first: true, last: true };
+  const at = tabsClamp(tabs.length);
+  return { first: !tabs.slice(0, at).some((tab) => tab.print), last: !tabs.slice(at + 1).some((tab) => tab.print) };
+}
+
+function tabsPick() {
+  const saved = S.path && flowWhereAll()[S.path];
+  TABS.index = saved && Number.isInteger(saved.tab) ? saved.tab : 0;
+  TABS.where = {};
+  TABS.renaming = false;
+}
+
+function tabsPaintPageless() {
+  const view = FLOW.editor.view;
+  if (FLOW.gaps) view.dispatch(view.state.tr.setMeta(FLOW_PAGES_KEY, TT.DecorationSet.empty).setMeta('addToHistory', false));
+  FLOW.gaps = null;
+  FLOW.pageSign = null;
+  FLOW.pageInfo = null;
+  FLOW.paintSign = null;
+  FLOW.front.replaceChildren();
+  FLOW.front.hidden = true;
+  FLOW.sheet.classList.remove('paged');
+  FLOW.sheet.classList.add('pageless');
+  FLOW.sheet.style.paddingTop = '';
+  const tag = h('button', { type: 'button', class: 'tab-off-tag', html: `${icon('eyeOff', 13)}<span>Not printed</span>`, title: 'This tab is not in the PDF. Click to print it' });
+  tag.addEventListener('click', () => tabsSetPrint(TABS.index, true));
+  FLOW.marks.replaceChildren(tag);
+}
+
+function tabsReload() {
+  closePanel();
+  flowPopClose();
+  if (typeof flowSlashClose === 'function') flowSlashClose();
+  FLOW.lastRects = null;
+  FLOW.pageInfo = null;
+  FLOW.gaps = null;
+  FLOW.paintSign = null;
+  FLOW.pageSign = null;
+  FLOW.pageNodes = null;
+  FLOW.marks.replaceChildren();
+  FLOW.sheet.classList.remove('paged', 'pageless');
+  FLOW.sheet.style.paddingTop = '';
+  FLOW.front.replaceChildren();
+  flowLoad();
+  if (S.lastSent !== undefined) flowAfterRender(S.lastSent);
+  else flowMarkers();
+  renderOutline();
+}
+
+function tabsOpen(index) {
+  const { tabs } = tabsList();
+  if (!FLOW.editor || !tabs.length) return;
+  const target = Math.max(0, Math.min(index, tabs.length - 1));
+  if (target === TABS.index) {
+    FLOW.editor.commands.focus(null, { scrollIntoView: false });
+    return;
+  }
+  flowCommit();
+  TABS.where[TABS.index] = { pos: FLOW.editor.state.selection.from, top: $('#scroll').scrollTop };
+  TABS.index = target;
+  tabsReload();
+  const keep = TABS.where[target];
+  if (keep) {
+    FLOW.editor.chain().setTextSelection(Math.min(keep.pos, FLOW.editor.state.doc.content.size - 1)).focus(null, { scrollIntoView: false }).run();
+    $('#scroll').scrollTop = keep.top;
+  } else flowFocusStart();
+  flowRemember();
+}
+
+function tabsShowLine(line) {
+  const { tabs } = tabsList();
+  const at = tabs.findIndex((tab) => line - 1 >= tab.line && line - 1 < tab.to);
+  if (at >= 0 && at !== TABS.index) tabsOpen(at);
+}
+
+function tabsTrim(lines) {
+  let start = 0;
+  let end = lines.length;
+  while (start < end && !lines[start].trim()) start += 1;
+  while (end > start && !lines[end - 1].trim()) end -= 1;
+  return lines.slice(start, end);
+}
+
+function tabsModel() {
+  flowCommit();
+  const { all, cut, tabs } = tabsList();
+  if (!tabs.length) {
+    const pre = cut >= 0 ? all.slice(0, cut + 1) : [];
+    const chunks = [{ name: 'Main', level: 1, print: true, icon: '', body: tabsTrim(all.slice(cut + 1)) }];
+    TABS.index = 0;
+    return { pre, chunks, open: chunks[0] };
+  }
+  const pre = all.slice(0, tabs[0].line);
+  while (pre.length && !pre[pre.length - 1].trim()) pre.pop();
+  const chunks = tabs.map((tab) => ({ name: tab.name, level: tab.level, print: tab.print, icon: tab.icon, body: tabsTrim(all.slice(tab.from, tab.to)) }));
+  return { pre, chunks, open: chunks[tabsClamp(chunks.length)] };
+}
+
+function tabsSubtreeEnd(chunks, index) {
+  let end = index + 1;
+  while (end < chunks.length && chunks[end].level > chunks[index].level) end += 1;
+  return end;
+}
+
+function tabsWrite(model, active, undo) {
+  const old = S.source;
+  const oldIndex = TABS.index;
+  const lines = [...model.pre];
+  const single = model.chunks.length === 1 && model.chunks[0].name === 'Main' && model.chunks[0].print && !model.chunks[0].icon;
+  if (single) {
+    if (lines.length && model.chunks[0].body.length) lines.push('');
+    lines.push(...model.chunks[0].body);
+  } else {
+    model.chunks.forEach((chunk) => {
+      if (lines.length) lines.push('');
+      lines.push(tabLine(chunk));
+      if (chunk.body.length) lines.push('', ...chunk.body);
+    });
+  }
+  const look = () => {
+    const edges = tabsEdges();
+    return `${tabsPageless()}|${edges.first}|${edges.last}`;
+  };
+  const wasLook = look();
+  const kept = model.chunks.indexOf(active);
+  const same = kept >= 0 && active === model.open;
+  S.source = `${lines.join('\n')}\n`;
+  TABS.index = Math.max(0, kept);
+  TABS.where = {};
+  if (same) {
+    schedule(300);
+    if (look() !== wasLook) {
+      FLOW.lastRects = null;
+      FLOW.pageInfo = null;
+      FLOW.paintSign = null;
+      FLOW.pageSign = null;
+      FLOW.marks.replaceChildren();
+      FLOW.front.replaceChildren();
+      flowMarkers();
+    }
+    renderOutline();
+  } else {
+    tabsReload();
+    schedule(300);
+    flowFocusStart();
+  }
+  flowRemember();
+  if (undo) {
+    toast(undo, false, [{
+      label: 'Undo',
+      run: () => {
+        flowCommit();
+        S.source = old;
+        TABS.index = oldIndex;
+        tabsReload();
+        schedule(300);
+      },
+    }]);
+  }
+}
+
+function tabsCurrent(model) {
+  return model.open;
+}
+
+function tabsAdd(parent = null) {
+  const model = tabsModel();
+  const names = new Set(model.chunks.map((chunk) => chunk.name.toLowerCase()));
+  let number = model.chunks.length + 1;
+  while (names.has(`tab ${number}`)) number += 1;
+  const chunk = { name: `Tab ${number}`, level: 1, print: false, icon: '', body: [] };
+  let at = model.chunks.length;
+  if (parent !== null && model.chunks[parent]) {
+    const owner = model.chunks[parent];
+    chunk.level = Math.min(3, owner.level + 1);
+    chunk.print = owner.print;
+    at = tabsSubtreeEnd(model.chunks, parent);
+    TABS.closed.delete(owner.name);
+  }
+  model.chunks.splice(at, 0, chunk);
+  if (localStorage.getItem('studio.outline') !== '1') localStorage.setItem('studio.outline', '1');
+  tabsWrite(model, chunk);
+  requestAnimationFrame(() => tabsRename(at));
+}
+
+function tabsDuplicate(index) {
+  const model = tabsModel();
+  const from = model.chunks[index];
+  if (!from) return;
+  const copy = { ...from, name: `Copy of ${from.name}`, body: [...from.body] };
+  model.chunks.splice(tabsSubtreeEnd(model.chunks, index), 0, copy);
+  tabsWrite(model, copy);
+}
+
+function tabsDelete(index) {
+  const model = tabsModel();
+  const end = tabsSubtreeEnd(model.chunks, index);
+  if (!model.chunks[index]) return;
+  if (end - index >= model.chunks.length) {
+    toast('An essay needs at least one tab');
+    return;
+  }
+  const name = model.chunks[index].name;
+  let active = tabsCurrent(model);
+  const gone = model.chunks.slice(index, end);
+  model.chunks.splice(index, end - index);
+  if (gone.includes(active)) active = model.chunks[Math.max(0, index - 1)];
+  tabsWrite(model, active, `Deleted "${name}"${end - index > 1 ? ' and its subtabs' : ''}`);
+}
+
+function tabsChange(index, change) {
+  const model = tabsModel();
+  const chunk = model.chunks[index];
+  if (!chunk) return;
+  change(chunk);
+  tabsWrite(model, tabsCurrent(model));
+}
+
+function tabsSetPrint(index, on) {
+  tabsChange(index, (chunk) => {
+    chunk.print = on;
+  });
+  toast(on ? 'This tab is now in the PDF' : 'This tab is no longer printed');
+}
+
+function tabsSetIcon(index, value) {
+  tabsChange(index, (chunk) => {
+    chunk.icon = value;
+  });
+}
+
+function tabsRenameTo(index, name) {
+  tabsChange(index, (chunk) => {
+    TABS.closed.delete(chunk.name);
+    chunk.name = name;
+  });
+}
+
+function tabsMove(from, target, mode) {
+  const model = tabsModel();
+  const chunks = model.chunks;
+  const end = tabsSubtreeEnd(chunks, from);
+  if (!chunks[from] || !chunks[target] || (target >= from && target < end)) return;
+  const active = tabsCurrent(model);
+  const moving = chunks.slice(from, end);
+  const anchor = chunks[target];
+  const rest = chunks.filter((chunk, i) => i < from || i >= end);
+  let at = rest.indexOf(anchor);
+  let level = anchor.level;
+  if (mode === 'after') at = tabsSubtreeEnd(rest, at);
+  if (mode === 'inside') {
+    at = tabsSubtreeEnd(rest, at);
+    level = anchor.level + 1;
+    TABS.closed.delete(anchor.name);
+  }
+  const shift = level - moving[0].level;
+  if (Math.max(...moving.map((chunk) => chunk.level)) + shift > 3) {
+    toast('Tabs can only go three levels deep');
+    return;
+  }
+  moving.forEach((chunk) => {
+    chunk.level = Math.max(1, chunk.level + shift);
+  });
+  rest.splice(at, 0, ...moving);
+  model.chunks = rest;
+  tabsWrite(model, active);
+}
+
+function tabsRename(index) {
+  const row = $('#outline').querySelector(`.tab-row[data-i="${index}"]`);
+  const name = row && row.querySelector('.tab-name');
+  if (!name) return;
+  const old = name.textContent;
+  const input = h('input', { class: 'tab-rename', maxlength: '80', spellcheck: 'false' });
+  input.value = old;
+  row.draggable = false;
+  name.replaceWith(input);
+  TABS.renaming = true;
+  input.focus();
+  input.select();
+  let done = false;
+  const finish = (save) => {
+    if (done) return;
+    done = true;
+    TABS.renaming = false;
+    const value = input.value.replace(/[{}\r\n]/g, '').replace(/\s+/g, ' ').trim();
+    if (save && value && value !== old) tabsRenameTo(index, value);
+    else renderOutline();
+  };
+  input.addEventListener('keydown', (event) => {
+    event.stopPropagation();
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      finish(true);
+      FLOW.editor.commands.focus(null, { scrollIntoView: false });
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      finish(false);
+    }
+  });
+  ['mousedown', 'click', 'dblclick'].forEach((type) => input.addEventListener(type, (event) => event.stopPropagation()));
+  input.addEventListener('blur', () => finish(true));
+}
+
+function tabsEmoji(index, anchor) {
+  const grid = h('div', { class: 'fmenu tab-emoji' });
+  TAB_EMOJI.forEach((emoji) => {
+    const cell = h('button', { type: 'button', class: 'tab-emo', text: emoji });
+    cell.addEventListener('mousedown', (event) => {
+      event.preventDefault();
+      flowPopClose();
+      tabsSetIcon(index, emoji);
+    });
+    grid.append(cell);
+  });
+  const clear = h('button', { type: 'button', class: 'frow tab-emo-clear', text: 'Use the page icon' });
+  clear.addEventListener('mousedown', (event) => {
+    event.preventDefault();
+    flowPopClose();
+    tabsSetIcon(index, '');
+  });
+  grid.append(clear);
+  flowPlacePop(grid, anchor);
+}
+
+function tabsMenu(index, anchor) {
+  const { tabs } = tabsList();
+  const tab = tabs[index] || { level: 1, print: true, icon: '' };
+  flowMenu(anchor, [
+    { label: 'Rename', icon: 'pencil', run: () => requestAnimationFrame(() => tabsRename(index)) },
+    { label: tab.icon ? 'Change emoji' : 'Choose emoji', icon: 'smile', run: () => requestAnimationFrame(() => tabsEmoji(index, anchor)) },
+    ...(tab.level < 3 ? [{ label: 'Add subtab', icon: 'subtab', run: () => tabsAdd(index) }] : []),
+    { label: 'Duplicate', icon: 'copy', run: () => tabsDuplicate(index) },
+    { label: 'Print this tab', icon: 'printer', check: tab.print, run: () => tabsSetPrint(index, !tab.print) },
+    { label: 'Delete', icon: 'trash', cls: 'danger', run: () => tabsDelete(index) },
+  ]);
+}
+
+function tabsDropMode(row, event, tab) {
+  const box = row.getBoundingClientRect();
+  const part = (event.clientY - box.top) / box.height;
+  if (part < 0.3) return 'before';
+  if (part > 0.7 || tab.level >= 3) return 'after';
+  return 'inside';
+}
+
+function tabsClearDrop(box) {
+  box.querySelectorAll('.drop-before, .drop-after, .drop-inside').forEach((node) => node.classList.remove('drop-before', 'drop-after', 'drop-inside'));
+}
+
+function tabsRow(tab, index, active, kids, closed, box) {
+  const row = h('div', { class: `tab-row${index === active ? ' now' : ''}${tab.print ? '' : ' off'}`, 'data-i': String(index), draggable: tab.implicit ? 'false' : 'true', role: 'button' });
+  row.style.paddingLeft = `${4 + (tab.level - 1) * 18}px`;
+  const twist = h('button', { type: 'button', class: `tab-twist${kids ? '' : ' none'}${closed ? ' closed' : ''}`, tabindex: '-1', html: kids ? icon('chevron', 14) : '' });
+  twist.addEventListener('click', (event) => {
+    event.stopPropagation();
+    if (!kids) return;
+    if (closed) TABS.closed.delete(tab.name);
+    else TABS.closed.add(tab.name);
+    renderOutline();
+  });
+  const mark = h('span', { class: 'tab-icon' });
+  if (tab.icon) mark.textContent = tab.icon;
+  else mark.innerHTML = icon('file', 16);
+  const name = h('span', { class: 'tab-name', text: tab.name });
+  name.addEventListener('dblclick', (event) => {
+    event.stopPropagation();
+    tabsRename(index);
+  });
+  row.append(twist, mark, name);
+  if (!tab.print) row.append(h('span', { class: 'tab-off', html: icon('eyeOff', 13), title: 'Not printed' }));
+  const more = h('button', { type: 'button', class: 'tab-more round', html: icon('more', 16), title: 'Tab options', tabindex: '-1' });
+  more.addEventListener('mousedown', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    tabsMenu(index, more);
+  });
+  more.addEventListener('click', (event) => event.stopPropagation());
+  row.append(more);
+  row.addEventListener('click', () => tabsOpen(index));
+  row.addEventListener('dragstart', (event) => {
+    TABS.drag = index;
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('text/plain', tab.name);
+    row.classList.add('dragging');
+  });
+  row.addEventListener('dragend', () => {
+    TABS.drag = null;
+    row.classList.remove('dragging');
+    tabsClearDrop(box);
+  });
+  row.addEventListener('dragover', (event) => {
+    if (TABS.drag === null) return;
+    event.preventDefault();
+    tabsClearDrop(box);
+    if (TABS.drag !== index) row.classList.add(`drop-${tabsDropMode(row, event, tab)}`);
+  });
+  row.addEventListener('drop', (event) => {
+    event.preventDefault();
+    const from = TABS.drag;
+    TABS.drag = null;
+    tabsClearDrop(box);
+    if (from === null || from === index) return;
+    tabsMove(from, index, tabsDropMode(row, event, tab));
+  });
+  return row;
+}
+
+function tabsPanel(headings) {
+  const { tabs } = tabsList();
+  const shown = tabs.length ? tabs : [{ index: 0, name: 'Main', level: 1, print: true, icon: '', implicit: true }];
+  const active = tabs.length ? tabsClamp(tabs.length) : 0;
+  const box = h('div', { class: 'outline-list tabs-box' });
+  let hideBelow = Infinity;
+  shown.forEach((tab, index) => {
+    if (tab.level > hideBelow) return;
+    hideBelow = Infinity;
+    const kids = index + 1 < shown.length && shown[index + 1].level > tab.level;
+    const closed = kids && TABS.closed.has(tab.name);
+    if (closed) hideBelow = tab.level;
+    box.append(tabsRow(tab, index, active, kids, closed, box));
+    if (index === active && headings) {
+      headings.style.setProperty('--tab-in', `${26 + (tab.level - 1) * 18}px`);
+      box.append(headings);
+    }
+  });
+  return box;
+}

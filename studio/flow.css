@@ -979,7 +979,7 @@ html.flow-mode #outline {
 }
 
 html.flow-mode:has(#outline:not([hidden])) #flow {
-  padding-left: calc(250px * var(--ui));
+  padding-left: calc(276px * var(--ui));
 }
 
 html.flow-mode:has(#panel:not([hidden])) #flow {

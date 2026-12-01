@@ -55,6 +55,7 @@ function flowSections() {
 }
 
 function flowOutline() {
+  if (TABS.renaming) return;
   const box = $('#outline');
   const open = localStorage.getItem('studio.outline') === '1' && FLOW.on;
   box.hidden = !open;
@@ -123,13 +124,17 @@ function flowOutline() {
     if (from != null) flowMoveSection(items[from], FLOW.editor.state.doc.content.size);
   });
   list.append(tail);
-  if (!items.length) list.append(h('div', { class: 'empty', text: 'No headings yet' }));
   const total = items.reduce((sum, item) => sum + item.words, 0);
   const counted = Number(S.words) || 0;
   box.replaceChildren(
-    h('div', { class: 'outline-head' }, h('span', { text: 'Outline' }), h('button', { class: 'round', html: icon('close', 14), title: 'Close', onclick: toggleOutline })),
-    list,
-    items.length ? h('div', { class: 'ol-total', title: 'Words counted for the word limit: main text only, like the IB' }, h('span', { text: 'Counted words' }), h('span', { text: counted.toLocaleString() })) : '',
+    h(
+      'div',
+      { class: 'outline-head' },
+      h('span', { text: 'Document tabs' }),
+      h('span', { class: 'tabs-tools' }, h('button', { class: 'round', html: icon('plus', 15), title: 'Add tab', onclick: () => tabsAdd() }), h('button', { class: 'round', html: icon('close', 14), title: 'Close', onclick: toggleOutline })),
+    ),
+    tabsPanel(items.length ? list : null),
+    counted ? h('div', { class: 'ol-total', title: 'Words counted for the word limit: main text only, like the IB' }, h('span', { text: 'Counted words' }), h('span', { text: counted.toLocaleString() })) : '',
   );
   if (total) list.title = '';
   flowOutlineActive();
