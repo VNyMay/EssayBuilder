@@ -41,6 +41,15 @@ function cmdItems() {
   if (!open) {
     add('New essay', 'Start', () => $('#newEssay').click(), 'create blank', 'newFile');
     add('Open essay', 'Start', () => $('#openEssay').click(), 'file browse', 'folder');
+    if (typeof openGallery === 'function') add('Templates', 'Start', () => openGallery(), 'new template gallery subject ia ee tok', 'newFile');
+    if (typeof openSample === 'function') add('Sample essay', 'Start', () => openSample(), 'example finished demo', 'page');
+    const state = S.startState || {};
+    const paths = S.library ? S.library.map((item) => item.path) : state.recent || [];
+    paths.slice(0, 200).forEach((path) => {
+      const info = typeof essayInfo === 'function' ? essayInfo(state, path) : {};
+      const file = String(path).split(/[\\/]/).pop().replace(/\.(txt|pdf)$/i, '');
+      add(info.title || file, 'Essays', () => openPath(path), `open essay ${file}`, 'page');
+    });
   } else {
     add('Export PDF', 'Essay', () => $('#export').click(), 'save download print', 'export');
     add('Export Word', 'Essay', () => exportDocx(), 'docx microsoft word document save download teacher comments', 'export');
@@ -154,6 +163,14 @@ function cmdOpen() {
   if (typeof closeMenu === 'function') closeMenu();
   CMD.open = true;
   CMD.items = cmdItems();
+  if (document.documentElement.classList.contains('home') && !S.library) {
+    api('/api/library').then((answer) => {
+      S.library = S.library || answer.items || [];
+      if (!CMD.open) return;
+      CMD.items = cmdItems();
+      cmdFilter();
+    });
+  }
   CMD.input = h('input', { type: 'text', class: 'cmd-input', spellcheck: 'false', placeholder: 'Search actions, blocks and headings' });
   CMD.list = h('div', { class: 'cmd-list' });
   CMD.root = h(

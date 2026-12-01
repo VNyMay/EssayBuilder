@@ -191,3 +191,78 @@ html.flow-mode:not(.home) #outline {
   overflow-x: hidden;
   overflow-y: auto;
 }
+
+.mf-holder {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mf-field {
+  display: block;
+  width: 100%;
+  min-height: 64px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+  color: #141414;
+  font-size: 22px;
+  --caret-color: var(--accent, #188038);
+  --selection-background-color: rgb(24 128 56 / 0.16);
+  --contains-highlight-background-color: transparent;
+}
+
+.mf-field:focus-within {
+  outline: none;
+  border-color: var(--accent, #188038);
+}
+
+.mf-field::part(menu-toggle) {
+  display: none;
+}
+
+.mf-toggle {
+  align-self: flex-end;
+}
+
+body {
+  --keyboard-zindex: 200;
+  --keyboard-background: #eef1ef;
+  --keyboard-border: #d9dfdb;
+  --keyboard-toolbar-text: #4a4f4c;
+  --keyboard-toolbar-text-active: #188038;
+  --keyboard-toolbar-background: transparent;
+  --keyboard-toolbar-background-hover: #e2e8e4;
+  --keyboard-toolbar-background-selected: transparent;
+  --keyboard-accent-color: #188038;
+  --keycap-background: #ffffff;
+  --keycap-background-hover: #f4f7f5;
+  --keycap-background-active: #e4ece7;
+  --keycap-background-pressed: #e4ece7;
+  --keycap-border: #d9dfdb;
+  --keycap-border-bottom: #c9d1cc;
+  --keycap-text: #141414;
+  --keycap-secondary-background: #dfe6e1;
+  --keycap-secondary-background-hover: #d4ddd7;
+  --keycap-secondary-text: #141414;
+  --keycap-secondary-border: #d0d8d3;
+  --keycap-secondary-border-bottom: #bfc9c3;
+  --keycap-primary-background: #188038;
+  --keycap-primary-background-hover: #146c2f;
+  --keycap-primary-text: #ffffff;
+  --keycap-shift-color: #188038;
+}
+
+.finput:has(.mf-inline) {
+  width: 400px;
+  overflow: hidden;
+}
+
+.finput .mf-inline {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: 6px 10px;
+  font-size: 20px;
+}

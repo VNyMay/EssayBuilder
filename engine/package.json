@@ -11,6 +11,7 @@
     "d3-geo-projection": "^4.0.0",
     "d3-scale-chromatic": "^3.1.1",
     "katex": "^0.16.47",
+    "mathlive": "0.105.3",
     "mermaid": "^11.17.2",
     "smiles-drawer": "^2.4.2",
     "topojson-client": "^3.1.0",

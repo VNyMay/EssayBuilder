@@ -13,6 +13,7 @@ Essay Builder uses these open source projects. Each keeps its own licence.
 | websockets | talking to the headless browser | BSD-3-Clause |
 | KaTeX | maths | MIT |
 | asciimath2tex | plain-text maths | MIT |
+| MathLive, Cortex Compute Engine | visual equation editor | MIT |
 | Mermaid | diagrams | MIT |
 | d3-geo, d3-geo-projection, d3-array, d3-scale-chromatic | maps | ISC / BSD-3-Clause |
 | topojson-client | maps | ISC |

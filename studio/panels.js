@@ -940,10 +940,91 @@ function musicPanel(model, body, range) {
   moreSection(body, model, 'music', ['src', 'caption', 'source', 'width', 'align', 'wrap']);
 }
 
+let mathliveReady = null;
+
+function loadMathlive() {
+  if (window.MathLive) return Promise.resolve(window.MathLive);
+  if (!mathliveReady) {
+    mathliveReady = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = '/vendor/mathlive/mathlive.min.js';
+      script.onload = () => {
+        const element = window.MathLive.MathfieldElement;
+        element.fontsDirectory = '/vendor/mathlive/fonts';
+        element.soundsDirectory = null;
+        element.keypressSound = null;
+        element.plonkSound = null;
+        resolve(window.MathLive);
+      };
+      script.onerror = () => {
+        mathliveReady = null;
+        reject(new Error('MathLive did not load'));
+      };
+      document.head.append(script);
+    });
+  }
+  return mathliveReady;
+}
+
+function mathStartTex(lines) {
+  const text = lines.map((line) => line.trim()).filter(Boolean).join(' ');
+  if (!text || /\\[A-Za-z\\{}[\],;:!|]|[\^_]\{/.test(text) || typeof window.AsciiMath !== 'function') return text;
+  try {
+    return new window.AsciiMath().parse(text);
+  } catch (error) {
+    return text;
+  }
+}
+
+function mathEditor(model) {
+  const lines = model.body.filter((line) => line.trim());
+  const code = bodyArea(model, { label: '', placeholder: 'E = mc^2', mono: true, rows: 5 });
+  const area = code.querySelector('textarea');
+  if (lines.length > 1) return code;
+  const holder = h('div', { class: 'mf-holder' });
+  const toggle = h('button', { type: 'button', class: 'pill ghost small mf-toggle' });
+  let field = null;
+  let visual = localStorage.getItem('studio.mathCode') !== '1';
+  const paint = () => {
+    toggle.textContent = visual ? 'Code' : 'Visual';
+    code.hidden = visual && Boolean(field);
+    if (field) field.hidden = !visual;
+  };
+  toggle.addEventListener('click', () => {
+    visual = !visual;
+    try {
+      localStorage.setItem('studio.mathCode', visual ? '' : '1');
+    } catch (error) {}
+    if (visual && field) field.value = mathStartTex(model.body);
+    paint();
+    (visual && field ? field : area).focus();
+  });
+  area.addEventListener('input', () => {
+    if (field) field.value = mathStartTex(model.body);
+  });
+  loadMathlive().then(() => {
+    field = document.createElement('math-field');
+    field.className = 'mf-field';
+    field.setAttribute('math-virtual-keyboard-policy', 'manual');
+    field.value = mathStartTex(lines);
+    field.addEventListener('input', () => {
+      const tex = field.value.replace(/\\placeholder(?:\[[^\]]*\])?\{[^{}]*\}/g, '');
+      model.body = [tex];
+      area.value = tex;
+      commitPanel(500);
+    });
+    holder.prepend(field);
+    paint();
+  }).catch(() => paint());
+  paint();
+  holder.append(code, toggle);
+  return holder;
+}
+
 function mathPanel(model, body, range) {
   const numbered = rowGet(model, 'n') === 'yes' || rowGet(model, 'numbered') === 'yes';
   body.append(
-    section('Equation', bodyArea(model, { label: '', placeholder: 'E = mc^2', mono: true, rows: 5 })),
+    section('Equation', mathEditor(model)),
     section(
       null,
       line('Numbered', switchField(numbered, (on) => {
