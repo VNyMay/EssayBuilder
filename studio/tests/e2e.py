@@ -550,7 +550,10 @@ def test_panel_controls_slide(app):
     })""")
     between = [x for x in trace["seen"] if min(trace["start"], trace["end"]) + 3 < x < max(trace["start"], trace["end"]) - 3]
     check(abs(trace["end"] - trace["start"]) > 10, f"Align should move to another button: {trace}")
-    check(len(between) >= 3, f"the Align highlight should slide, not jump: {trace['start']} -> {trace['seen'][:12]}")
+    if app.js("matchMedia('(prefers-reduced-motion: reduce)').matches"):
+        check(not between, f"with reduced motion the Align highlight should move at once: {trace['seen'][:12]}")
+    else:
+        check(len(between) >= 3, f"the Align highlight should slide, not jump: {trace['start']} -> {trace['seen'][:12]}")
     flip = app.js("""new Promise((done) => {
       const box = [...document.querySelectorAll('#panel .field input[type=checkbox]')][0];
       const knob = () => parseFloat(getComputedStyle(document.querySelectorAll('#panel .field input[type=checkbox]')[0], '::before').left);
@@ -565,7 +568,10 @@ def test_panel_controls_slide(app):
       requestAnimationFrame(tick);
     })""")
     middle = [x for x in flip["seen"] if 4 < x < 18]
-    check(len(middle) >= 2, f"the switch knob should slide: {flip}")
+    if app.js("matchMedia('(prefers-reduced-motion: reduce)').matches"):
+        check(not middle, f"with reduced motion the switch knob should move at once: {flip}")
+    else:
+        check(len(middle) >= 2, f"the switch knob should slide: {flip}")
 
 
 def test_check_shows_section_names(app):

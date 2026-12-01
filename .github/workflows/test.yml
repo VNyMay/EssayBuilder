@@ -44,6 +44,10 @@ jobs:
         run: python studio/tests/test_rows.py
       - name: App tests
         run: python studio/tests/e2e.py
+      - name: Page tests with reduced motion
+        env:
+          E2E_MOTION: reduce
+        run: python studio/tests/e2e.py pages typing tabs panel_controls
       - name: Keep screenshots of failed tests
         if: failure()
         uses: actions/upload-artifact@v4
