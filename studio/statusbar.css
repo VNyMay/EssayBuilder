@@ -157,3 +157,26 @@ html.flow-mode:not(.home) #outline {
   color: var(--green);
   padding-left: 1px;
 }
+
+.cpop {
+  box-sizing: border-box;
+  max-width: calc(100vw - 16px);
+}
+
+.cpop > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.cpop-swatches {
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+}
+
+.cpop-swatches > * {
+  width: 100%;
+  min-width: 0;
+}
+
+#flow.cite-notes .flow-doc .fchip.cite:not(.narr) {
+  margin-left: -0.28em;
+}

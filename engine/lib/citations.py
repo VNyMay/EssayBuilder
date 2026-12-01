@@ -453,7 +453,7 @@ def note_names(names, short=False):
 
 
 def short_title(title):
-    words = re.sub(r"[:.?!].*$", "", str(title or "")).split()
+    words = re.sub(r"[:.].*$", "", str(title or "")).split()
     if words and words[0].lower() in {"the", "a", "an"} and len(words) > 4:
         words = words[1:]
     return " ".join(words[:4])
@@ -467,9 +467,13 @@ def chicago_note(e, locator, first):
     if not first:
         who = note_names(e.authors, True)
         short = short_title(title)
-        named = f"“{rich(short)}”" if quoted else f"<em>{rich(short)}</em>"
         lead = f"{who}, " if who else ""
-        return f"{lead}{named}{page}."
+        if quoted and not page:
+            closing = "" if short.endswith(("?", "!")) else "."
+            return f"{lead}“{rich(short)}{closing}”"
+        named = f"“{rich(short)}”" if quoted else f"<em>{rich(short)}</em>"
+        stop = "" if not page and short.endswith(("?", "!")) else "."
+        return f"{lead}{named}{page}{stop}"
     who = note_names(e.authors)
     lead = f"{who}, " if who else ""
     year = e.year or "n.d."
@@ -514,9 +518,10 @@ def chicago_notes_reference(e):
         body = f"“{rich(title)}.” " + (f"{clean(e.container())}. " if e.container() else "") + (f"{when}." if when else "")
     else:
         place = f"{clean(e.get('city'))}: " if e.get("city") else ""
-        body = f"<em>{rich(title)}</em>. {place}{clean(e.get('publisher'))}, {year}."
+        stop = "" if str(title or "").rstrip().endswith(("?", "!")) else "."
+        body = f"<em>{rich(title)}</em>{stop} {place}{clean(e.get('publisher'))}, {year}."
     lead = f"{end(who)} " if who else ""
-    return f"{lead}{body}{tail}".replace("..", ".").replace(" .", ".").replace(": ,", ",").strip()
+    return f"{lead}{body}{tail}".replace("..", ".").replace(" .", ".").replace(": ,", ",").replace("?.", "?").replace("!.", "!").strip()
 
 
 REFERENCE = {"apa": apa_reference, "mla": mla_reference, "harvard": harvard_reference, "chicago": chicago_reference, "chicago-notes": chicago_notes_reference, "ieee": ieee_reference}

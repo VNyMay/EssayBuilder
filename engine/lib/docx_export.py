@@ -613,6 +613,12 @@ class Writer:
         self.use_numbering = ok and self.cfg.get("heading-numbers", "yes").strip().lower() not in OFF
         self.toc_entries = expected
 
+    def word_lang(self):
+        from .parse import page_lang
+
+        code = page_lang(self.cfg)
+        return code if "-" in code else {"en": "en-GB", "fr": "fr-FR", "es": "es-ES", "de": "de-DE", "it": "it-IT", "pt": "pt-PT", "nl": "nl-NL", "ar": "ar-SA", "zh": "zh-CN", "ja": "ja-JP", "ko": "ko-KR", "ru": "ru-RU", "hi": "hi-IN", "tr": "tr-TR"}.get(code, "en-GB")
+
     def plain_text(self, el):
         pieces = [el.text or ""]
         for child in el:
@@ -694,7 +700,7 @@ class Writer:
         defaults = node(
             f'<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="{name}" w:hAnsi="{name}" w:eastAsia="{name}" '
             f'w:cs="{name}"/><w:sz w:val="{half(self.fs)}"/><w:szCs w:val="{half(self.fs)}"/>'
-            '<w:lang w:val="en-GB" w:eastAsia="en-US" w:bidi="ar-SA"/></w:rPr></w:rPrDefault>'
+            f'<w:lang w:val="{self.word_lang()}" w:eastAsia="en-US" w:bidi="ar-SA"/></w:rPr></w:rPrDefault>'
             '<w:pPrDefault><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr></w:pPrDefault>'
             "</w:docDefaults>"
         )

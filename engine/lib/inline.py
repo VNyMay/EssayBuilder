@@ -21,6 +21,7 @@ NARRATIVE = re.compile(
     r"(?: ?\[([^\]@;\x00]+)\](?![({]))?"
 )
 SPECIAL = {"$": "&#36;", "<": "&lt;", ">": "&gt;"}
+NOTE_STYLES = {"chicago-notes"}
 UNITS = (
     "%|°C|°F|°|K|nm|µm|μm|mm|cm|m|km|mg|g|kg|µg|μg|ms|s|min|h|mL|ml|L|dm³|cm³|m³|m²|cm²|km²|"
     "mol|mmol|M|mM|J|kJ|MJ|W|kW|MW|N|kN|Pa|kPa|atm|Hz|kHz|MHz|GHz|V|mV|mA|Ω|kΩ|dB|ppm|"
@@ -88,11 +89,32 @@ def note_end(text, start):
     return -1
 
 
+def next_cite(text, at):
+    bracket = INNER_CITE.search(text, at)
+    named = NARRATIVE.search(text, at)
+    while bracket and bracket.start() > 0 and text[bracket.start() - 1] == "\\":
+        bracket = INNER_CITE.search(text, bracket.end())
+    if bracket and (not named or bracket.start() <= named.start()):
+        return bracket.start(), bracket.end(), bracket.group(1), False
+    if named:
+        raw = named.group(1) + (f", {named.group(2).strip()}" if named.group(2) else "")
+        return named.start(), named.end(), raw, True
+    return None
+
+
 def pull_notes(text, doc, where, keep):
     out, at = [], 0
+    cites = hasattr(doc, "cite_style") and hasattr(doc, "add_cite") and doc.cite_style() in NOTE_STYLES and not getattr(doc, "in_note", False)
     while True:
         ref = NOTE_REF.search(text, at)
         start = text.find("^[", at)
+        cite = next_cite(text, at) if cites else None
+        first = min([spot for spot in (ref.start() if ref else -1, start, cite[0] if cite else -1) if spot >= 0], default=-1)
+        if cite and cite[0] == first:
+            out.append(text[at : cite[0]])
+            out.append(keep(doc.add_cite(cite[2], cite[3], where)))
+            at = cite[1]
+            continue
         if ref and (start < 0 or ref.start() < start):
             out.append(text[at : ref.start()])
             out.append(keep(doc.note_marker(ref.group(1), None, where)))

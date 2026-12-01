@@ -126,14 +126,25 @@ class Kit:
                     first = key not in noted
                     noted.add(key)
                     parts.append(citations.chicago_note(entries[key], locator, first).rstrip("."))
-                shown = "; ".join(parts) + "."
+                shown = re.sub(r"([?!])((?:</em>|”)?)\.$", r"\1\2", "; ".join(parts) + ".")
                 self.cite_map.setdefault(f"[{raw}]", re.sub(r"<[^>]+>", "", shown))
                 return shown
             shown = citations.cite_group(items, entries, style, order, narrative)
             label = re.sub(r"^(@[^,]+),\s*(.+)$", r"\1 [\2]", raw) if narrative else f"[{raw}]"
             self.cite_map[label] = re.sub(r"<[^>]+>", "", shown)
             return shown if narrative else f"<!--cite-->{shown}<!--/cite-->"
-        text = re.sub(f"{MARK}(\\d+){MARK}", swap, text)
+        done = {}
+
+        def once(match):
+            index = int(match.group(1))
+            if index not in done:
+                done[index] = swap(match)
+            return done[index]
+
+        text = re.sub(f"{MARK}(\\d+){MARK}", once, text)
+        for item in getattr(self, "note_items", []):
+            if MARK in item.get("html", ""):
+                item["html"] = re.sub(f"{MARK}(\\d+){MARK}", once, item["html"])
         if style in citations.NOTE_STYLES:
             text = re.sub(r'\s+(<span class="cn">)', r"\1", text)
             text = re.sub(r'(<span class="cn"><sup class="fnr"[^>]*>(?:<a [^>]*>)?\d+(?:</a>)?</sup></span>)([.,;:?!])', r"\2\1", text)

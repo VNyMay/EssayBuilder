@@ -1827,6 +1827,7 @@ function genericEditor(container, model, schema, exclude, withBody) {
 const SETTING_FIELDS = [
   { key: 'title', label: 'Title', spec: 't' },
   { key: 'subject', label: 'Subject', spec: 't' },
+  { key: 'language', label: 'Language', spec: [{ value: '', label: 'English' }, { value: 'fr', label: 'Français' }, { value: 'es', label: 'Español' }, { value: 'de', label: 'Deutsch' }, { value: 'it', label: 'Italiano' }, { value: 'pt', label: 'Português' }, { value: 'nl', label: 'Nederlands' }, { value: 'ar', label: 'العربية' }, { value: 'zh', label: '中文' }, { value: 'ja', label: '日本語' }, { value: 'ko', label: '한국어' }, { value: 'ru', label: 'Русский' }, { value: 'hi', label: 'हिन्दी' }, { value: 'tr', label: 'Türkçe' }] },
   { key: 'font', label: 'Font', spec: 'font' },
   { key: 'font-size', label: 'Font size', num: ['10', '10.5', '11', '11.5', '12', '13', '14', '16', '18'], min: 6, max: 40, empty: '11' },
   { key: 'paper', label: 'Paper', spec: ['A4', 'Letter', 'A5', 'Legal'] },
@@ -2243,6 +2244,7 @@ function bindNative() {
 async function goHome() {
   if (!S.name) return;
   if (typeof TOUR !== 'undefined' && TOUR.root) endTour();
+  coverDesignerClose();
   closeEditor(true);
   closePanel();
   closeSettings();
@@ -3017,6 +3019,16 @@ function peekSave(path, data) {
   }
 }
 
+function coverDesignerClose() {
+  if (typeof CV === 'undefined' || !(CV.root || CV.mode)) return;
+  S.coverOpen = false;
+  if (typeof cvClose === 'function') cvClose();
+  CV.root = null;
+  CV.mode = null;
+  CV.essay = null;
+  document.querySelectorAll('.cover-layer, .cvs').forEach((node) => node.remove());
+}
+
 async function openPath(path) {
   if (typeof flowQuiet === 'function') flowQuiet(true);
   let state;
@@ -3035,6 +3047,7 @@ function load(state) {
     return;
   }
   if (state.notice) setTimeout(() => toast(state.notice), 900);
+  coverDesignerClose();
   conceal($('#start'));
   document.documentElement.classList.remove('home');
   S.source = state.source;

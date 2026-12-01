@@ -28,7 +28,7 @@ jobs:
       - name: Install
         shell: pwsh
         run: |
-          python -m pip install --disable-pip-version-check --quiet -r engine/requirements.txt pyflakes
+          python -m pip install --disable-pip-version-check --quiet -r engine/requirements.txt pyflakes pypdf
           if ($LASTEXITCODE -ne 0) { throw "pip install failed" }
           npm ci --no-audit --no-fund --loglevel=error --prefix engine
           if ($LASTEXITCODE -ne 0) { throw "npm ci (engine) failed" }
@@ -39,6 +39,7 @@ jobs:
         run: |
           python -c "import sys; sys.path.insert(0, 'engine'); from lib import fonts, setup; print('Cambria:', fonts.find_system('Cambria')); print('Calibri:', fonts.find_system('Calibri')); print('Browser:', setup.browser())"
           Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty CurrentHorizontalResolution
+          (Get-Item (python -c "import sys; sys.path.insert(0, 'engine'); from lib import setup; print(setup.browser())")).VersionInfo.ProductVersion
       - name: Block formats
         run: python studio/tests/test_rows.py
       - name: App tests

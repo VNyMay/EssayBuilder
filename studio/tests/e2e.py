@@ -72,6 +72,29 @@ PAGE_STARTS = """(() => {
   return out;
 })()"""
 
+BLOCK_DRIFT = """(() => {
+  const base = FLOW.sheet.getBoundingClientRect().top;
+  const zoom = flowZoom();
+  const out = [];
+  let k = 0;
+  let last = 0;
+  FLOW.editor.state.doc.forEach((node, offset) => {
+    if (!flowNodeLines(node).length) return;
+    const rects = FLOW.lastRects[k] || [];
+    k += 1;
+    const dom = FLOW.editor.view.nodeDOM(offset);
+    if (!dom || !rects.length) return;
+    const box = dom.getBoundingClientRect();
+    const off = Math.round(((box.top - base) / zoom - flowPageTop(rects[0].page) - rects[0].y0 * FLOW_L) * 10) / 10;
+    const pdf = rects.reduce((sum, r) => sum + (r.y1 - r.y0), 0) * FLOW_L;
+    if (Math.abs(off - last) > 2) out.push([k - 1, node.type.name, node.textContent.slice(0, 24), off, Math.round(box.height / zoom), Math.round(pdf)]);
+    last = off;
+  });
+  const p = document.querySelector('.flow-doc p');
+  const style = getComputedStyle(p);
+  return { drift: out.slice(0, 6), agent: navigator.userAgent.match(/Chrome\\/[\\d.]+/)[0], font: [style.fontFamily, style.fontSize, style.lineHeight, p.getBoundingClientRect().width / zoom] };
+})()"""
+
 
 class Browser(Session):
     def js(self, code, tries=3):
@@ -238,7 +261,11 @@ def test_pages_line_up_with_pdf(app):
     starts = app.js(PAGE_STARTS)
     check(len(starts) >= 3, f"expected several pages, got {starts}")
     off = [item for item in starts if abs(item[1]) > 2]
-    check(not off, f"pages start in the wrong place (page, px off): {off}")
+    if off:
+        app.browser.send("DOM.enable")
+        app.browser.send("CSS.enable")
+        fonts =app.browser.send("CSS.getPlatformFontsForNode", {"nodeId": app.browser.send("DOM.querySelector", {"nodeId": app.browser.send("DOM.getDocument")["root"]["nodeId"], "selector": ".flow-doc p"})["nodeId"]})
+        check(False, f"pages start in the wrong place (page, px off): {off}; drift {app.js(BLOCK_DRIFT)}; fonts {fonts.get('fonts')}")
     outside = app.js(OUTSIDE_PAGES)
     check(not outside, f"text outside the pages: {outside}")
 
@@ -1059,6 +1086,41 @@ def test_home_card_makes_a_copy(app):
             copy.unlink()
 
 
+def test_cover_designer_never_follows_you_to_another_essay(app):
+    app.fresh()
+    app.js("openCoverFree()")
+    app.wait("typeof CV !== 'undefined' && (CV.mode === 'page' || !!CV.root)", 15, "the cover designer")
+    time.sleep(0.8)
+    boxes = app.js("JSON.stringify(CV.boxes)")
+    old = app.js("S.path")
+    app.js("goHome()")
+    app.wait("document.documentElement.classList.contains('home')", 10, "home")
+    app.js("api('/api/new', { template: 'essay' }).then(load)")
+    app.wait("S.name && !S.name.includes('Industrial') && S.source.includes('---')", 30, "a second essay")
+    app.settled(60)
+    check(app.js("!(CV.root || CV.mode) && !document.querySelector('.cover-layer, .cvs')"), "the cover designer should close when you leave an essay")
+    before = app.js("S.source")
+    app.js("CV.essay = " + json.dumps(old) + "; CV.boxes = JSON.parse(" + json.dumps(boxes) + "); cvSave()")
+    for _ in range(3):
+        app.browser.key("ArrowRight")
+    time.sleep(0.8)
+    after = app.js("S.source")
+    check("cover-box" not in after or after == before, "nothing from the other essay's cover may be written into this one")
+    app.settled(60)
+
+
+def test_title_blocks_are_placed_once(app):
+    app.fresh()
+    for template in ("tok-essay", "french-writing", "lab-report"):
+        app.js(f"api('/api/new', {{ template: '{template}' }}).then(load)")
+        app.wait(f"S.source.includes('---') && S.name && !S.name.includes('Industrial') && S.pages.length && !S.dirty", 40, template)
+        app.settled(60)
+        missing = app.js("S.ranges.filter((range) => !(S.regions[String(range.id)] || []).length && !['sources', 'bibliography'].includes(range.kind)).map((range) => range.kind + ':' + range.start)")
+        check(not missing, f"{template}: every block must have a place on the pages, missing {missing}")
+        first = app.js("Math.min(...Object.values(S.regions).flat().filter((rect) => rect.page === (FLOW.frontCount || 0)).map((rect) => rect.y0))")
+        check(first < 120, f"{template}: the first block should start near the top margin, not lower (title drawn twice), got y0={first}")
+
+
 def test_menus_fit_at_extra_large_size(app):
     app.fresh()
     app.js("UI.size = 1.4; applyAppearance()")
@@ -1391,6 +1453,18 @@ def test_chicago_footnote_citations():
     check("As Feldman" in text and "(1993)" not in text.split("Bibliography")[0], "a narrative citation should keep the name in the sentence without a bracket")
     check('vanished.<span class="cn">' in body, "the note number should follow the full stop")
     check(build.body_words(body) == 9, f"note numbers and notes should not count: {build.body_words(body)}")
+    mixed = (
+        "title: T\ncitations: chicago-notes\n---\n\n# Intro\n\n"
+        "First claim [@carr1961, p. 23]. The 1857 rebellion^[My own note.] was disputed [@carr1961].\n\n"
+        "# Bibliography\n\n:::bibliography\n:::\n\n:::sources\n"
+        "@carr1961\ntype: book\nauthor: Carr, Edward Hallett\nyear: 1961\ntitle: What Is History?\npublisher: Macmillan\ncity: London\n:::\n"
+    )
+    _, _, body, _, _ = compile_text(Path("t.txt"), mixed)
+    text = _re.sub(r"\s+", " ", _re.sub(r"<[^>]+>", " ", body))
+    first, own = text.find("Edward Hallett Carr,"), text.find("My own note.")
+    short = text.find("Carr, What Is History?", own)
+    check(-1 < first < own < short, f"citation notes and your own notes must be numbered in reading order: {text[-400:]}")
+    check("History? ." not in text.replace("History? .", "", 1) and "History?." not in body.replace("</em>", ""), "a title ending in ? must not get an extra full stop")
 
 
 def test_studio_names_all_exist():
@@ -1410,6 +1484,36 @@ def test_python_names_all_exist():
     done = subprocess.run([sys.executable, "-m", "pyflakes", *files], capture_output=True, text=True, encoding="utf-8")
     bad = [line for line in done.stdout.splitlines() if "undefined name" in line or "referenced before assignment" in line or "redefinition of unused" in line]
     check(not bad, "every name used in the Python code must exist:\n" + "\n".join(bad[:20]))
+
+
+def test_pdf_text_is_never_repeated():
+    import importlib.util
+
+    if importlib.util.find_spec("pypdf") is None:
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "pypdf"], check=True, capture_output=True)
+    import logging
+
+    import pymupdf
+    import pypdf
+
+    logging.getLogger("pypdf").setLevel(logging.ERROR)
+    folder = Path(tempfile.mkdtemp(prefix="eb-textlayer-"))
+    try:
+        paragraph = "This sentence about steam engines and factories fills the page with ordinary words for testing. "
+        notes = "".join(f"Point {n} is argued here at some length so the text keeps going^[Note {n} explains the point in a few more words.]. " for n in range(1, 9))
+        body = "\n\n".join(paragraph * 4 + notes for _ in range(6))
+        (folder / "notes.txt").write_text(f"title: Notes test\ncover: no\ncontents: no\n---\n\n# Section\n\n{body}\n", encoding="utf-8")
+        done = subprocess.run([sys.executable, str(ROOT / "engine" / "build.py"), str(folder / "notes.txt")], capture_output=True, text=True, encoding="utf-8", timeout=300)
+        check(done.returncode == 0, f"the essay should build: {done.stderr[-400:]}")
+        pdf = next(folder.glob("*.pdf"))
+        seen = pymupdf.open(pdf)
+        reader = pypdf.PdfReader(pdf)
+        for index in range(len(seen)):
+            shown = len(seen[index].get_text().split())
+            hidden = len((reader.pages[index].extract_text() or "").split())
+            check(hidden <= shown * 1.15 + 5, f"page {index + 1}: other PDF readers see {hidden} words but the page shows {shown} (hidden repeated text)")
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def test_every_template_is_detected():
@@ -1522,6 +1626,8 @@ APP_TESTS = [
     test_reference_a_table_without_an_id,
     test_name_in_sentence_keeps_the_caret_after_it,
     test_home_card_makes_a_copy,
+    test_cover_designer_never_follows_you_to_another_essay,
+    test_title_blocks_are_placed_once,
     test_merge_table_cells,
     test_find_starts_at_the_caret,
     test_home_rename_delete_undo_and_search,
@@ -1535,7 +1641,7 @@ APP_TESTS = [
     test_essays_folder_can_move,
     test_gallery_groups,
 ]
-ENGINE_TESTS = [test_footnotes_not_counted, test_chart_with_wrong_column_still_builds, test_update_download_is_verified, test_arabic_reads_right_to_left, test_every_language_counts_words, test_word_count_rules_for_sections_and_titles, test_chicago_footnote_citations, test_studio_names_all_exist, test_python_names_all_exist, test_every_template_is_detected, test_science_graphs_have_error_bars]
+ENGINE_TESTS = [test_footnotes_not_counted, test_chart_with_wrong_column_still_builds, test_update_download_is_verified, test_arabic_reads_right_to_left, test_every_language_counts_words, test_word_count_rules_for_sections_and_titles, test_chicago_footnote_citations, test_studio_names_all_exist, test_python_names_all_exist, test_pdf_text_is_never_repeated, test_every_template_is_detected, test_science_graphs_have_error_bars]
 
 
 def main():

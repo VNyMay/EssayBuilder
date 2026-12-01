@@ -97,6 +97,11 @@ function cvStart(target, pageIndex) {
 
 function cvEnterPage(style) {
   if (!S.pages.length) return;
+  if (typeof FLOW !== 'undefined' && FLOW.on) {
+    FLOW.backToWrite = true;
+    flowShow(false);
+  }
+  CV.essay = S.path;
   closeEditor(true);
   closePanel();
   CV.target = null;
