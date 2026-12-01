@@ -5,6 +5,7 @@ const HELP_QUESTIONS = [
   ['How do I add a chart, table or picture?', 'Press Add in the toolbar, or type / on an empty line. You can also drag a picture onto the page.'],
   ['How do I change a chart or table?', 'Click it. Tables are edited right on the page, everything else in the panel on the right.'],
   ['How do I change fonts, margins or the cover?', 'Press Design at the top. Fonts, margins and page changes the whole essay. Cover page designs the title page.'],
+  ['How do tabs work?', 'Open Document tabs with the button at the top left and press + to add a tab. Each tab is its own page for notes, extracts or a part of your essay. Use the ⋮ menu to rename it, add a subtab, pick an emoji or choose Print this tab. Tabs that are not printed never go in your PDF or word count. Drag a tab to move it, or drop it on another tab to make it a subtab.'],
   ['How do I add a footnote?', 'Press Add in the toolbar and choose Footnote, or type /footnote. Footnotes do not count toward your words.'],
   ['Can I get an older version back?', 'Click Saved at the bottom left. Every version is kept and you can restore any of them.'],
   ['How do I hand in a Word file?', 'Use the arrow next to Export PDF and pick Word document.'],

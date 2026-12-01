@@ -165,6 +165,8 @@ class App:
         self.browser = Browser()
         self.browser.start()
         self.browser.send("Emulation.setDeviceMetricsOverride", {"width": 1280, "height": 760, "deviceScaleFactor": 1, "mobile": False})
+        motion = os.environ.get("E2E_MOTION", "no-preference")
+        self.browser.send("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-reduced-motion", "value": motion}]})
 
     def reset_essay(self):
         for attempt in range(40):
@@ -266,9 +268,28 @@ def test_pages_line_up_with_pdf(app):
         app.browser.send("CSS.enable")
         fonts =app.browser.send("CSS.getPlatformFontsForNode", {"nodeId": app.browser.send("DOM.querySelector", {"nodeId": app.browser.send("DOM.getDocument")["root"]["nodeId"], "selector": ".flow-doc p"})["nodeId"]})
         gaps = app.js("FLOW.gaps.map((gap) => [gap.kind, gap.page, Math.round(parseFloat(gap.el.style.height) || 0), gap.el.isConnected])")
+        probe = app.js(
+            """(() => {
+  const gap = FLOW.gaps.find((item) => item.kind === 'block');
+  const zoom = flowZoom();
+  const top = () => FLOW.sheet.getBoundingClientRect().top;
+  const next = () => Math.round(((gap.el.nextElementSibling.getBoundingClientRect().top - top()) / zoom) * 10) / 10;
+  const out = { page: gap.page, target: Math.round((flowPageTop(gap.page) + gap.y0 * FLOW_L * flowPageK(gap.page)) * 10) / 10 };
+  [0, 100, 300].forEach((size) => {
+    gap.el.style.height = `${size}px`;
+    out[`h${size}`] = [next(), Math.round(gap.el.getBoundingClientRect().height / zoom)];
+  });
+  out.zoom = [zoom, S.scale, S.zoom, getComputedStyle(FLOW.zoomer).transform];
+  out.pages = S.pages.slice(0, 4).map((page) => [page.w, page.h]);
+  out.front = FLOW.frontCount;
+  out.css = [getComputedStyle(gap.el).display, gap.el.nextElementSibling.tagName, gap.el.nextElementSibling.className];
+  out.sheet = [FLOW.sheet.style.paddingTop, getComputedStyle(FLOW.sheet).transitionProperty];
+  return out;
+})()"""
+        )
         app.js("flowFitPages(); 0")
         refit = [item for item in app.js(PAGE_STARTS) if abs(item[1]) > 2]
-        check(False, f"pages start in the wrong place (page, px off): {off}; drift {app.js(BLOCK_DRIFT)}; fonts {fonts.get('fonts')}; gaps {gaps}; after a full refit {refit}; scroll {app.js('[document.querySelector(\"#scroll\").scrollTop, innerWidth, innerHeight, devicePixelRatio]')}")
+        check(False, f"pages start in the wrong place (page, px off): {off}; drift {app.js(BLOCK_DRIFT)}; fonts {fonts.get('fonts')}; gaps {gaps}; probe {probe}; after a full refit {refit}; scroll {app.js('[document.querySelector(\"#scroll\").scrollTop, innerWidth, innerHeight, devicePixelRatio]')}")
     outside = app.js(OUTSIDE_PAGES)
     check(not outside, f"text outside the pages: {outside}")
 
