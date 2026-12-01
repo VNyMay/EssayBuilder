@@ -277,6 +277,15 @@ function flowFindOpen(replace) {
     const box = h('div', { id: 'ffind' }, h('div', { class: 'ffind-row' }, more, input, count, caseBtn, up, down, close), swapRow);
     document.body.append(box);
     FLOW.find = { box, input, swap, count, caseBtn, swapRow, cs: false };
+    count.addEventListener('mousedown', (event) => {
+      if (!count.dataset.tab) return;
+      event.preventDefault();
+      tabsOpen(Number(count.dataset.tab));
+      FLOW.editor.view.dispatch(FLOW.editor.state.tr.setMeta(FLOW_FIND_KEY, { term: input.value, from: 0, cs: FLOW.find.cs, index: 0 }).setMeta('addToHistory', false));
+      flowFindCount();
+      flowFindReveal();
+      input.focus();
+    });
     const push = (meta) => {
       FLOW.editor.view.dispatch(FLOW.editor.state.tr.setMeta(FLOW_FIND_KEY, meta).setMeta('addToHistory', false));
       flowFindCount();
@@ -364,7 +373,11 @@ function flowCaseLike(found, word) {
 function flowFindCount() {
   if (!FLOW.find || FLOW.find.box.hidden) return;
   const state = FLOW_FIND_KEY.getState(FLOW.editor.state);
-  FLOW.find.count.textContent = state.term ? (state.matches.length ? `${state.index + 1} of ${state.matches.length}` : 'No results') : '';
+  const elsewhere = state.term && !state.matches.length ? tabsFindElsewhere(state.term, FLOW.find.cs) : null;
+  FLOW.find.count.textContent = state.term ? (state.matches.length ? `${state.index + 1} of ${state.matches.length}` : elsewhere ? `In ${elsewhere.name}` : 'No results') : '';
+  FLOW.find.count.classList.toggle('jump', Boolean(elsewhere));
+  FLOW.find.count.dataset.tab = elsewhere ? String(elsewhere.index) : '';
+  FLOW.find.count.title = elsewhere ? 'Open that tab' : '';
 }
 
 function flowFindReveal() {

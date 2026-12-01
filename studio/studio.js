@@ -2093,8 +2093,9 @@ async function settle() {
 function lineWhere(line) {
   if (!line) return '';
   if (S.front && line >= S.front[0] && line <= S.front[1]) return 'Settings';
-  const before = headingList().filter((item) => item.range.start <= line).pop();
-  const text = before ? before.text : 'Beginning';
+  const tab = typeof tabsAt === 'function' ? tabsAt(line) : null;
+  const before = headingList().filter((item) => item.range.start <= line && (!tab || item.range.start > tab.line + 1)).pop();
+  const text = before ? before.text : tab ? tab.name : 'Beginning';
   return text.length > 24 ? `${text.slice(0, 23)}…` : text;
 }
 

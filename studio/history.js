@@ -201,6 +201,11 @@ function histRender(segments) {
         return;
       }
       if (!changed) return;
+    } else if (TAB_LINE.test(bare)) {
+      line.classList.add('hv-block');
+      line.append(h('span', { class: 'hv-chip', text: `Tab: ${bare.match(TAB_LINE)[1].trim() || 'Untitled tab'}` }));
+      page.append(line);
+      return;
     } else if (bare.startsWith(':::')) {
       if (bare === ':::') {
         inside = false;

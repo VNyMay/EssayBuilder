@@ -203,3 +203,16 @@
 html.flow-mode #outline {
   width: 258px;
 }
+
+.pg-band.other {
+  opacity: 0.32;
+  filter: grayscale(1);
+}
+
+.ffind-count.jump {
+  color: var(--green);
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}

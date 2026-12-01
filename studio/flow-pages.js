@@ -430,13 +430,15 @@ function flowPaintPages() {
     sheet.style.top = `${top}px`;
     sheet.style.height = `${page.h * scale * k}px`;
     sheet.style.width = `${page.w * scale * k}px`;
-    let head = Math.max(0, ((p in info.tops ? info.tops[p] : marginPt()) - 3) * scale * k);
-    let foot = (p in info.ends ? info.ends[p] + 3 : page.h - marginPt()) * scale * k;
+    const fullHead = Math.max(0, ((p in info.tops ? info.tops[p] : marginPt()) - 3) * scale * k);
+    const fullFoot = (p in info.ends ? info.ends[p] + 3 : page.h - marginPt()) * scale * k;
+    let head = fullHead;
+    let foot = fullFoot;
     if (info.cutTop && p === info.first) head = Math.min(head, Math.max(0, marginPt() - 3) * scale * k);
     if (info.cutBottom && p === info.last) foot = Math.max(foot, (page.h - marginPt()) * scale * k);
-    const paint = (y, height) => {
+    const paint = (y, height, other = false) => {
       if (height <= 1) return;
-      const band = h('div', { class: 'pg-band' });
+      const band = h('div', { class: `pg-band${other ? ' other' : ''}` });
       band.style.top = `${y}px`;
       band.style.height = `${height}px`;
       band.style.backgroundImage = `url("${page.url}")`;
@@ -445,6 +447,8 @@ function flowPaintPages() {
       sheet.append(band);
     };
     paint(0, head);
+    paint(head, fullHead - head, true);
+    paint(fullFoot, foot - fullFoot, true);
     paint(foot, page.h * scale * k - foot);
     sheets.push(sheet);
   }

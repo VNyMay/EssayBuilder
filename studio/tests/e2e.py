@@ -1689,6 +1689,58 @@ def test_tabs_move_nest_and_jump(app):
     check(app.errors() == "[]", f"page errors: {app.errors()}")
 
 
+def test_tabs_new_tab_opens_and_undo_is_safe(app):
+    app.fresh()
+    app.js("localStorage.setItem('studio.outline', '1'); renderOutline()")
+    for name in ("Plan", "Bib"):
+        app.js("tabsAdd()")
+        app.wait("TABS.renaming && document.activeElement.classList.contains('tab-rename')", 5, "the new tab name to be editable")
+        app.js(f"document.activeElement.value = {json.dumps(name)}")
+        app.browser.key("Enter")
+        app.settled()
+        check(app.js("TABS.index") == app.js("tabsList().tabs.length - 1"), f"the new tab {name} should stay open, got {app.js('TABS.index')}")
+        check(app.js("document.querySelector('.tab-row.now .tab-name').textContent") == name, f"{name} should be highlighted")
+    app.browser.type("BIBTEXT")
+    app.settled()
+    source = app.js("S.source")
+    check(source.index("BIBTEXT") > source.index("%% tab: Bib"), "typing should land in the open tab")
+    app.js("document.querySelector('.tab-off-tag').click()")
+    app.settled()
+    marks = [line for line in app.js("S.source").splitlines() if line.startswith("%% tab")]
+    check(marks[-2:] == ["%% tab: Plan {print=no}", "%% tab: Bib"], f"the tag should print the tab on screen: {marks}")
+    app.js("tabsOpen(0)")
+    app.caret_to_paragraph("Early mechanised")
+    app.browser.type(" UNDOME")
+    app.settled()
+    app.js("tabsOpen(1)")
+    app.js("tabsOpen(0)")
+    app.browser.key("z", 2)
+    app.settled()
+    check("UNDOME" not in app.js("S.source"), "Ctrl+Z should still work after switching tabs")
+    app.js("tabsDelete(1)")
+    app.caret_to_paragraph("Early mechanised")
+    app.browser.type(" AFTERDELETE")
+    app.settled()
+    app.js("document.querySelector('#toast .toast-act').click()")
+    app.settled()
+    source = app.js("S.source")
+    check("%% tab: Plan" in source and "AFTERDELETE" in source and source.count("%% tab: Plan") == 1, "undo should bring the tab back and keep later typing")
+    app.js("tabsDuplicate(2)")
+    marks = [line for line in app.js("S.source").splitlines() if line.startswith("%% tab")]
+    check("%% tab: Copy of Bib {print=no}" in marks, f"a copy should not be printed twice: {marks}")
+    app.js("tabsRenameTo(3, 'Bib')")
+    check(len(set(line.split('{')[0].strip() for line in app.js("S.source").splitlines() if line.startswith("%% tab"))) == 4, "tab names should stay unique")
+    row = app.js("(() => { const r = document.querySelector('.tab-row[data-i=\"1\"] .tab-name').getBoundingClientRect(); return [r.left + 10, r.top + r.height / 2]; })()")
+    for count in (1, 2):
+        for kind in ("mousePressed", "mouseReleased"):
+            app.browser.send("Input.dispatchMouseEvent", {"type": kind, "x": row[0], "y": row[1], "button": "left", "clickCount": count})
+    time.sleep(0.4)
+    check(app.js("TABS.renaming && document.activeElement.classList.contains('tab-rename')"), "double-click should start renaming")
+    app.browser.key("Escape")
+    check(app.js("FLOW.editor.view.hasFocus()"), "Escape should put the caret back in the page")
+    check(app.errors() == "[]", f"page errors: {app.errors()}")
+
+
 def test_science_graphs_have_error_bars():
     with tempfile.TemporaryDirectory() as folder:
         folder = Path(folder)
@@ -1721,6 +1773,7 @@ APP_TESTS = [
     test_opens_in_write_view,
     test_tabs_keep_notes_out_and_pages_right,
     test_tabs_move_nest_and_jump,
+    test_tabs_new_tab_opens_and_undo_is_safe,
     test_pages_line_up_with_pdf,
     test_typing_keeps_text_on_pages,
     test_reopens_where_you_left_off,

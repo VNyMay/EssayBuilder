@@ -203,9 +203,11 @@ function flowHeadingNumbers(doc) {
   const set = S.settings || {};
   const on = !/^(no|off|false)$/i.test(String(set['heading-numbers'] || 'yes'));
   const out = [];
-  let h1 = 0;
-  let h2 = 0;
-  let numbered = false;
+  const start = tabsCounters();
+  let h1 = start.h1;
+  let h2 = start.h2;
+  let numbered = start.numbered;
+  if (FLOW.editor) FLOW.editor.view.dom.style.counterReset = `fdef fthm flem fprop fcor fex frem fnote ${start.notes}`;
   doc.forEach((node, offset) => {
     if (node.type.name !== 'heading' || node.attrs.level === 3) return;
     const title = node.textContent.trim().toLowerCase();
