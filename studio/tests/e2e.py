@@ -1557,6 +1557,18 @@ def test_typed_powers_become_superscripts():
     check(not report.errors, f"no errors expected: {report.errors}")
 
 
+def test_word_count_ignores_citation_style():
+    import build
+    from lib.parse import compile_text
+
+    src = (ROOT / "studio" / "sample" / "Demo Essay" / "Industrial Revolution Essay.txt").read_text(encoding="utf-8")
+    counts = set()
+    for style in ("apa", "mla", "ieee", "chicago", "chicago-notes"):
+        text = src.replace("---\n", f"citations: {style}\n---\n", 1)
+        counts.add(build.word_count(compile_text(Path("x.txt"), text)[2]))
+    check(len(counts) == 1, f"the word count should not depend on citation style: {counts}")
+
+
 def test_unprinted_tabs_stay_out_of_the_pdf():
     import build
     from lib.parse import compile_text
@@ -1985,7 +1997,7 @@ APP_TESTS = [
     test_essays_folder_can_move,
     test_gallery_groups,
 ]
-ENGINE_TESTS = [test_footnotes_not_counted, test_typed_powers_become_superscripts, test_unprinted_tabs_stay_out_of_the_pdf, test_chart_with_wrong_column_still_builds, test_update_download_is_verified, test_arabic_reads_right_to_left, test_every_language_counts_words, test_word_count_rules_for_sections_and_titles, test_chicago_footnote_citations, test_studio_names_all_exist, test_python_names_all_exist, test_pdf_text_is_never_repeated, test_every_template_is_detected, test_science_graphs_have_error_bars]
+ENGINE_TESTS = [test_footnotes_not_counted, test_word_count_ignores_citation_style, test_typed_powers_become_superscripts, test_unprinted_tabs_stay_out_of_the_pdf, test_chart_with_wrong_column_still_builds, test_update_download_is_verified, test_arabic_reads_right_to_left, test_every_language_counts_words, test_word_count_rules_for_sections_and_titles, test_chicago_footnote_citations, test_studio_names_all_exist, test_python_names_all_exist, test_pdf_text_is_never_repeated, test_every_template_is_detected, test_science_graphs_have_error_bars]
 
 
 def main():

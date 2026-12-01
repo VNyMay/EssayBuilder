@@ -1832,6 +1832,7 @@ const SETTING_FIELDS = [
   { key: 'language', label: 'Language', spec: [{ value: '', label: 'English' }, { value: 'fr', label: 'Français' }, { value: 'es', label: 'Español' }, { value: 'de', label: 'Deutsch' }, { value: 'it', label: 'Italiano' }, { value: 'pt', label: 'Português' }, { value: 'nl', label: 'Nederlands' }, { value: 'ar', label: 'العربية' }, { value: 'zh', label: '中文' }, { value: 'ja', label: '日本語' }, { value: 'ko', label: '한국어' }, { value: 'ru', label: 'Русский' }, { value: 'hi', label: 'हिन्दी' }, { value: 'tr', label: 'Türkçe' }] },
   { key: 'font', label: 'Font', spec: 'font' },
   { key: 'font-size', label: 'Font size', num: ['10', '10.5', '11', '11.5', '12', '13', '14', '16', '18'], min: 6, max: 40, empty: '11' },
+  { key: 'line-spacing', label: 'Line spacing', num: [{ value: '', label: 'Automatic' }, ...['1', '1.15', '1.5', '2'].map((v) => ({ value: v, label: v === '2' ? 'Double' : v === '1' ? 'Single' : v }))], min: 1, max: 3, empty: 'Automatic' },
   { key: 'paper', label: 'Paper', spec: ['A4', 'Letter', 'A5', 'Legal'] },
   { key: 'margins', label: 'Margins (mm)', spec: 't' },
   { key: 'accent', label: 'Accent', spec: 'c' },
@@ -2757,8 +2758,16 @@ function showStart(state) {
   $('#newEssay').innerHTML = `<span class="badge">${icon('newFile', 24)}</span><span>New essay</span>`;
   $('#openEssay').innerHTML = `<span class="badge">${icon('folder', 24)}</span><span>Open essay</span>`;
   const query = (S.recentQuery || '').trim().toLowerCase();
+  if (S.showAll && !S.library && !S.libraryLoading) {
+    S.libraryLoading = true;
+    api('/api/library').then((answer) => {
+      S.libraryLoading = false;
+      S.library = answer.items || [];
+      if (document.documentElement.classList.contains('home')) showStart(state);
+    });
+  }
   const everything = (S.showAll || query) && S.library;
-  const pool = everything ? S.library.filter((item) => !query || `${item.name} ${item.folder}`.toLowerCase().includes(query)).map((item) => item.path) : state.recent || [];
+  const pool = everything ? S.library.filter((item) => !query || `${item.name} ${item.folder} ${String(item.path).split(/[\\/]/).pop()}`.toLowerCase().includes(query)).map((item) => item.path) : state.recent || [];
   const picked = query ? pool.slice(0, 60) : everything ? pool : pool.slice(0, 8);
   const order = localStorage.getItem('studio.recentSort') || 'opened';
   const nameOf = (path) => String(essayInfo(state, path).title || (path.split(/[\\/]/).pop() || '').replace(/\.txt$/i, '')).toLowerCase();
@@ -2932,6 +2941,8 @@ function renameEssayCard(card, path, stem, state) {
       return;
     }
     S.library = null;
+    const dropped = [...new Set(name.match(/[\\/:*?"<>|]/g) || [])];
+    if (dropped.length) toast(`File names can't use ${dropped.join(' ')} so ${dropped.length === 1 ? 'it was' : 'they were'} left out`);
     if (next.renamed && next.renamed !== path) {
       ['studio.where', 'studio.peek'].forEach((store) => {
         try {

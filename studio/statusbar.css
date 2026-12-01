@@ -185,3 +185,9 @@ html.flow-mode:not(.home) #outline {
 .flow-doc .pow-hat {
   font-size: 0;
 }
+
+#appearance {
+  max-height: calc(100vh - 80px);
+  overflow-x: hidden;
+  overflow-y: auto;
+}

@@ -615,6 +615,7 @@ async function histCopy(item) {
     return;
   }
   closeHistory();
+  S.library = null;
   load(state);
   toast('Copy opened');
 }

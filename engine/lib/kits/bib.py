@@ -132,7 +132,9 @@ class Kit:
             shown = citations.cite_group(items, entries, style, order, narrative)
             label = re.sub(r"^(@[^,]+),\s*(.+)$", r"\1 [\2]", raw) if narrative else f"[{raw}]"
             self.cite_map[label] = re.sub(r"<[^>]+>", "", shown)
-            return shown if narrative else f"<!--cite-->{shown}<!--/cite-->"
+            if narrative:
+                return re.sub(r"(\s*\([^()]*\))$", r"<!--cite-->\1<!--/cite-->", shown)
+            return f"<!--cite-->{shown}<!--/cite-->"
         done = {}
 
         def once(match):

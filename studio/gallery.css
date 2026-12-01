@@ -269,3 +269,13 @@
   0%, 100% { box-shadow: 0 0 0 0 rgb(var(--accent-rgb) / 0); border-radius: 16px; }
   30% { box-shadow: 0 0 0 6px rgb(var(--accent-rgb) / 0.18); border-radius: 16px; }
 }
+
+.g-empty {
+  margin: 8px 0 18px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.g-empty[hidden] {
+  display: none;
+}
