@@ -901,8 +901,11 @@ def test_equations_are_typed_visually(app):
     check("$$ x^2+\\frac12 $$" in app.js("S.source"), f"typing x^2+1/2 should make a power and a fraction: {typed}")
     app.js("closePanel()")
     app.caret_to_paragraph("This matters")
+    app.wait("FLOW.editor.view.hasFocus()", 5, "the caret back in the text")
     app.browser.key("m", 2)
-    app.wait("!!document.querySelector('.finput math-field')", 10, "the visual box for maths in a sentence")
+    app.wait("!!document.querySelector('.finput')", 10, "the box for maths in a sentence")
+    app.wait("!!document.querySelector('.finput math-field')", 15, "the visual box for maths in a sentence")
+    app.wait("document.activeElement && document.activeElement.tagName === 'MATH-FIELD'", 5, "the visual box to take the caret")
     time.sleep(0.2)
     for char in "a^2":
         app.browser.press_text(char)
