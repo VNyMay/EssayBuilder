@@ -272,7 +272,32 @@ function flowNumberDeco(doc) {
       if (size) span.style.cssText = size;
       return span;
     }, { side: -1, key: `n${item.text}${size}` });
-  }));
+  }).concat(flowHeadingWordDecos(doc)));
+}
+
+function flowHeadingWordDecos(doc) {
+  if (typeof flowSections !== 'function' || !FLOW.editor) return [];
+  const mode = String((S.settings || {})['heading-words'] || '').toLowerCase();
+  const all = mode === 'all';
+  const sections = ['sections', 'yes', 'on', 'true'].includes(mode);
+  const out = [];
+  flowSections(doc).forEach((item) => {
+    const node = doc.nodeAt(item.offset);
+    if (!node || node.type.name !== 'heading' || item.level > 2) return;
+    const tail = node.attrs.tail || '';
+    const has = (flag) => new RegExp(`(^|[\\s{])${flag}(?=[\\s}])`).test(tail);
+    const show = has('showwords') || (!item.out && !has('hidewords') && (all || (sections && item.level === 1)));
+    if (!show) return;
+    const text = ` - ${Number(item.words).toLocaleString('en')} ${item.words === 1 ? 'word' : 'words'}`;
+    out.push(TT.Decoration.widget(item.offset + node.nodeSize - 1, () => {
+      const span = document.createElement('span');
+      span.className = 'hwords';
+      span.contentEditable = 'false';
+      span.textContent = text;
+      return span;
+    }, { side: 1, key: `w${item.offset}${text}` }));
+  });
+  return out;
 }
 
 function flowRenumber() {

@@ -366,3 +366,77 @@
 .cvb-text.typing {
   display: block;
 }
+
+.cvguide.cvgap.h {
+  right: auto;
+  bottom: auto;
+  width: 1px;
+  border-top: 1px solid #e0457b;
+  border-bottom: 1px solid #e0457b;
+}
+
+.cvguide.cvgap.v {
+  right: auto;
+  bottom: auto;
+  height: 1px;
+  border-left: 1px solid #e0457b;
+  border-right: 1px solid #e0457b;
+}
+
+.cvguide.cvgap.h::before,
+.cvguide.cvgap.h::after {
+  content: '';
+  position: absolute;
+  left: -4px;
+  width: 9px;
+  height: 1px;
+  background: #e0457b;
+}
+
+.cvguide.cvgap.h::before {
+  top: 0;
+}
+
+.cvguide.cvgap.h::after {
+  bottom: 0;
+}
+
+.cvguide.cvgap.v::before,
+.cvguide.cvgap.v::after {
+  content: '';
+  position: absolute;
+  top: -4px;
+  width: 1px;
+  height: 9px;
+  background: #e0457b;
+}
+
+.cvguide.cvgap.v::before {
+  left: 0;
+}
+
+.cvguide.cvgap.v::after {
+  right: 0;
+}
+
+.cvguide.cvgap span {
+  position: absolute;
+  padding: 1px 5px;
+  border-radius: 6px;
+  background: #e0457b;
+  color: #fff;
+  font: 600 10px/1.4 system-ui, sans-serif;
+  white-space: nowrap;
+}
+
+.cvguide.cvgap.h span {
+  top: 50%;
+  left: 6px;
+  translate: 0 -50%;
+}
+
+.cvguide.cvgap.v span {
+  left: 50%;
+  top: 6px;
+  translate: -50% 0;
+}

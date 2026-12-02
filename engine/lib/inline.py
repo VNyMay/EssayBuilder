@@ -219,5 +219,8 @@ def render_inline(text, doc=None, where=""):
 
 def plain(text):
     text = re.sub(r"\$[^$]*\$", "", text)
+    for _ in range(3):
+        text = re.sub(r"\[([^\[\]]*)\]\{[^{}]*\}", r"\1", text)
+        text = re.sub(r"\[([^\[\]]*)\]\([^()\s]+\)", r"\1", text)
     text = re.sub(r"<[^>]+>|[*_`]", "", text)
     return text.strip()

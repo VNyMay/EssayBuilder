@@ -113,11 +113,20 @@ def section_words(src):
 def mark_section_words(src, cfg):
     mode = cfg.get("contents-words", "").strip().lower()
     mode = {"yes": "sections", "on": "sections", "true": "sections"}.get(mode, mode)
+    shown = cfg.get("heading-words", "").strip().lower()
+    shown = {"yes": "sections", "on": "sections", "true": "sections"}.get(shown, shown)
     sections = section_words(src)
     for item in reversed(sections):
         if item["level"] > 2:
             continue
         flags = item["classes"]
+        show = "showwords" in flags or (item["counted"] and "hidewords" not in flags and (shown == "all" or (shown == "sections" and item["level"] == 1)))
+        if show:
+            close = src.find(f"</h{item['level']}>", item["tag_end"])
+            if close > 0:
+                count = item["words"]
+                label = f'<!--WC-SKIP--><span class="hw"> - {count:,} {"word" if count == 1 else "words"}</span><!--/WC-SKIP-->'
+                src = src[:close] + label + src[close:]
         wanted = item["counted"] and (mode == "all" or (mode == "sections" and item["level"] == 1))
         if "words" in flags or (wanted and "nowords" not in flags):
             src = src[:item["tag_end"]] + f' data-words="{item["words"]}"' + src[item["tag_end"]:]
@@ -1127,7 +1136,7 @@ def studio_build(essay, source, output):
                 "font", "font-size", "paper", "margins", "accent", "cover", "contents",
                 "line-spacing", "paragraph-indent", "paragraph-spacing", "justify",
                 "heading-style", "heading-size", "heading-color", "heading-align",
-                "heading-case", "heading-font", "h2-size", "h3-size", "heading-numbers", "section-breaks", "citations", "contents-words", "language",
+                "heading-case", "heading-font", "h2-size", "h3-size", "heading-numbers", "section-breaks", "citations", "contents-words", "heading-words", "language",
             )
         },
         "fontCss": font_css,

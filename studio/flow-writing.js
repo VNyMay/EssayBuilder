@@ -13,8 +13,7 @@ function flowGuessWords(node) {
   return (text.match(/\d{1,3}(?:,\d{3})+(?:\.\d+)?(?![\d,])|[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu) || []).length;
 }
 
-function flowSections() {
-  const doc = FLOW.editor.state.doc;
+function flowSections(doc = FLOW.editor.state.doc) {
   const numbers = new Map(flowHeadingNumbers(doc).map((item) => [item.pos - 1, item.text]));
   const out = [];
   const own = [];

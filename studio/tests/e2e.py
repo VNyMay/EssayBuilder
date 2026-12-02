@@ -912,6 +912,58 @@ def test_equations_are_typed_visually(app):
     check(not app.js("window.__errors || []"), f"no page errors: {app.js('window.__errors')}")
 
 
+def test_heading_counts_and_contents_names(app):
+    from lib.parse import compile_text
+    import build
+
+    app.fresh()
+    app.js("setHeader('heading-words', 'sections')")
+    app.settled()
+    app.wait("document.querySelectorAll('.flow-doc h1 .hwords').length >= 3", 10, "word counts after the section headings")
+    shown = app.js("document.querySelector('.flow-doc h1 .hwords').textContent")
+    check(" - " in shown and "words" in shown, f"the count should read like ' - 120 words': {shown}")
+    pos = app.js("(() => { let at = -1; FLOW.editor.state.doc.forEach((n, o) => { if (at < 0 && n.type.name === 'heading' && n.textContent.includes('Before steam')) at = o; }); return at; })()")
+    item = app.js(f"flowHeadingItems({pos}, FLOW.editor.state.doc.nodeAt({pos})).map((i) => i.key)")
+    check("hwords" in item and "tocname" in item, f"the heading menu should offer both options: {item}")
+    app.js(f"flowHeadingItems({pos}, FLOW.editor.state.doc.nodeAt({pos})).find((i) => i.key === 'tocname').run()")
+    app.wait("document.activeElement && document.activeElement.matches('.finput input')", 5, "the contents name box")
+    app.js("(() => { const i = document.querySelector('.finput input'); i.value = 'Water power'; })()")
+    app.browser.key("Enter")
+    app.settled()
+    source = app.js("S.source")
+    check('toc="Water power"' in source, "the contents name should be saved on the heading")
+    _, _, body, _, _ = compile_text(app.essay, source, True)
+    marked = build.mark_section_words(body, {"heading-words": "sections"})
+    check(marked.count('class="hw"') >= 3 and "Water power" in body, "the PDF should get the counts and the contents name")
+    check(build.word_count(body) == build.word_count(marked), "the counts after headings must not change the word count")
+
+
+def test_designer_snaps_to_equal_spacing_and_shows_styles(app):
+    app.fresh()
+    app.js("setZoom(0.55)")
+    time.sleep(0.8)
+    app.js("openCoverFree()")
+    app.wait("!!CV.page", 10, "the cover designer")
+    app.js("CV.boxes = [cvTextBox('Top', { x: '30', y: '20', w: '40', size: '20' }), cvTextBox('Middle', { x: '30', y: '45', w: '40', size: '20' }), cvTextBox('[**Bottom**]{color=#1f4e79}', { x: '30', y: '62', w: '40', size: '20' })]; cvSave(); (CV.mode === 'page' ? cvDrawPage() : cvDraw());")
+    time.sleep(0.6)
+    app.js("CV.page.scrollIntoView({ block: 'center' })")
+    time.sleep(0.4)
+    check(app.js("!!document.querySelector('.cvb[data-i=\"2\"] b')"), "styled text should show as styled, not as code")
+    x, y = app.js("(() => { const r = document.querySelector('.cvb[data-i=\"1\"]').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()")
+    ideal = app.js("(() => { const r = (i) => document.querySelector(`.cvb[data-i='${i}']`).getBoundingClientRect(); return (r(0).bottom + r(2).top) / 2; })()")
+    app.browser.send("Input.dispatchMouseEvent", {"type": "mousePressed", "x": x, "y": y, "button": "left", "clickCount": 1})
+    for i in range(1, 13):
+        app.browser.send("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y + (ideal + 3 - y) * i / 12, "button": "left", "buttons": 1})
+        time.sleep(0.03)
+    marks = app.js("[...document.querySelectorAll('.cvgap')].map((g) => g.textContent)")
+    app.browser.send("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": x, "y": ideal + 3, "button": "left"})
+    time.sleep(0.3)
+    gaps = app.js("(() => { const r = (i) => document.querySelector(`.cvb[data-i='${i}']`).getBoundingClientRect(); return [r(1).top - r(0).bottom, r(2).top - r(1).bottom]; })()")
+    check(len(marks) == 2 and marks[0] == marks[1], f"two equal spacing marks should show while dragging: {marks}")
+    check(abs(gaps[0] - gaps[1]) < 1.5, f"the box should snap to equal gaps: {gaps}")
+    app.js("coverDesignerClose()")
+
+
 def test_find_starts_at_the_caret(app):
     app.fresh()
     app.caret_to_paragraph("The consequence was")
@@ -2022,6 +2074,8 @@ APP_TESTS = [
     test_customised_cover_keeps_everything,
     test_undo_after_restore_brings_everything_back,
     test_equations_are_typed_visually,
+    test_heading_counts_and_contents_names,
+    test_designer_snaps_to_equal_spacing_and_shows_styles,
     test_find_starts_at_the_caret,
     test_home_rename_delete_undo_and_search,
     test_rename_right_after_leaving_keeps_the_picture,

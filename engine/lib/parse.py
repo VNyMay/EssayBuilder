@@ -46,7 +46,7 @@ SETTINGS = {
     "cover-box", "category", "cover-image", "cover-logo", "cover-color", "cover-text", "cover-align", "math-input", "citations", "sources", "embed-project",
     "notes", "header", "footer", "header-on-first", "footer-on-first", "page-number-format", "watermark",
     "heading-color", "heading-align", "heading-case", "h2-size", "h3-size",
-    "contents-title", "contents-depth", "contents-numbers", "contents-dots", "contents-words",
+    "contents-title", "contents-depth", "contents-numbers", "contents-dots", "contents-words", "heading-words",
 }
 # A look is a bundle of settings. Anything the essay sets itself wins over the look.
 LOOKS = {
@@ -877,8 +877,11 @@ class Compiler(*KITS):
         num = f'<span class="num"{sized}>{number}</span>' if number else ""
         look = style_css(" ".join(f'{key}="{value}"' for key, value in attrs.items() if key in STYLE_KEYS and key != "id"), self, line.where)
         look = f' style="{look}"' if look else ""
-        marks = [flag for flag in ("notoc", "words", "nowords", "nocount") if flag in flags]
+        marks = [flag for flag in ("notoc", "words", "nowords", "nocount", "showwords", "hidewords") if flag in flags]
         hidden = f' class="{" ".join(marks)}"' if marks else ""
+        short = str(attrs.get("toc", "")).strip()
+        if short:
+            hidden += f' data-toc="{html.escape(self.inline(short, line), quote=True)}"'
         self.emit(f'<h{level} id="{ident}"{hidden}{look}>{num}{body}</h{level}>')
 
     def do_para(self, block):
@@ -1064,7 +1067,7 @@ class Compiler(*KITS):
         if not boxes:
             return
         ident = f"ov-{line.no}"
-        self.emit(f'<template class="ovt" data-id="{ident}">{self.cover_free(boxes, "", fragment=True)}</template>')
+        self.emit(f'<!--WC-SKIP--><template class="ovt" data-id="{ident}">{self.cover_free(boxes, "", fragment=True)}</template><!--/WC-SKIP-->')
         self.pending_numbers.append(ident)
 
     def dir_design(self, args, body, line):

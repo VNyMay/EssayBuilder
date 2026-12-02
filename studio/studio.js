@@ -346,6 +346,7 @@ async function applyResult(result, sent) {
   S.unnamed = result.unnamed || [];
   if (result.sectionWords) S.sectionWords = result.sectionWords;
   if (typeof FLOW !== 'undefined' && FLOW.outlineSoon) FLOW.outlineSoon();
+  if (typeof FLOW !== 'undefined' && FLOW.on && typeof flowRenumber === 'function') flowRenumber();
   S.cites = result.cites || {};
   S.sources = result.sources || {};
   S.pages = result.pages;
@@ -1847,6 +1848,7 @@ const SETTING_FIELDS = [
   { key: 'heading-case', label: 'Capitals', spec: [{ value: '', label: 'Normal' }, { value: 'upper', label: 'ALL CAPS' }] },
   { key: 'heading-numbers', label: 'Numbers', spec: 'y' },
   { key: 'section-breaks', label: 'New page each', spec: 'y' },
+  { key: 'heading-words', label: 'Word counts', spec: [{ value: '', label: 'Off' }, { value: 'sections', label: 'Sections' }, { value: 'all', label: 'Sections + sub-sections' }] },
   { group: 'Contents' },
   { key: 'contents', label: 'Show', spec: 'y' },
   { key: 'contents-title', label: 'Title', spec: 't' },
