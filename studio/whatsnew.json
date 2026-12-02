@@ -1,6 +1,22 @@
 {
-  "version": "2.0.1",
+  "version": "2.0.2",
   "items": [
+    [
+      "Your own contents names",
+      "Give any heading a different name in the contents: shorter, reworded or summarised. The heading on the page stays as you wrote it."
+    ],
+    [
+      "Word counts after headings",
+      "Show each section's word count after its heading, worked out for you and kept out of the contents and the total. Turn it on in Settings, Headings, or per heading."
+    ],
+    [
+      "Smarter cover designer",
+      "Boxes snap to equal spacing like Canva, with the gaps shown as you drag. Styled text shows as it will print."
+    ],
+    [
+      "Exact word counts",
+      "Styled References headings and overlay text no longer count, and the count no longer changes with citation style."
+    ],
     [
       "Equations without code",
       "Type ^ for a power, / for a fraction or sqrt for a root and the boxes appear as you type. Works for equations on their own line and in a sentence (Ctrl+M)."
@@ -28,10 +44,6 @@
     [
       "Smoother editing",
       "Replace All reaches captions and tables, pasted charts get their own label, Ctrl+Z after a restore brings everything back, and there is a line spacing setting."
-    ],
-    [
-      "Exact word counts",
-      "The count no longer changes when you switch citation style."
     ]
   ]
 }

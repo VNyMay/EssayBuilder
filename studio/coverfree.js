@@ -232,7 +232,8 @@ function cvElement(box, index) {
   const el = h('div', { class: `cvb cvb-${box.kind}`, 'data-i': index });
   if (box.kind === 'text') {
     const shown = cvShow(box);
-    el.textContent = shown;
+    if (/[*_`[]/.test(shown) && typeof inlineNodes === 'function') el.replaceChildren(inlineNodes(shown));
+    else el.textContent = shown;
     if (!shown) el.classList.add('empty');
   } else if (box.kind === 'image') {
     if (box.text) el.append(h('img', { src: fileUrl(box.text), draggable: 'false', style: `object-fit:${box.p.fit || 'cover'}` }));
@@ -335,9 +336,66 @@ function cvSelection() {
 function cvGuides(lines) {
   CV.page.querySelectorAll('.cvguide').forEach((node) => node.remove());
   lines.forEach((guide) => {
+    if (guide.kind === 'gap') {
+      const size = Math.max(0, guide.to - guide.from);
+      const style = guide.axis === 'h' ? `top:${guide.from}%;height:${size}%;left:${guide.cross}%` : `left:${guide.from}%;width:${size}%;top:${guide.cross}%`;
+      const el = h('div', { class: `cvguide cvgap ${guide.axis}`, style }, h('span', { text: `${cvMmOf(size, guide.axis === 'h' ? 'y' : 'x')}` }));
+      CV.page.append(el);
+      return;
+    }
     const el = h('div', { class: `cvguide ${guide.axis} ${guide.kind || ''}`, style: guide.axis === 'v' ? `left:${guide.at}%` : `top:${guide.at}%` });
     CV.page.append(el);
   });
+}
+
+function cvSpacing(rects, x, y, w, h, limit, axis) {
+  const v = axis === 'h';
+  const start = v ? y : x;
+  const size = v ? h : w;
+  const across = (r) => (v ? [r.l, r.l + r.w] : [r.t, r.t + r.h]);
+  const mine = v ? [x, x + w] : [y, y + h];
+  const lo = (r) => (v ? r.t : r.l);
+  const hi = (r) => (v ? r.t + r.h : r.l + r.w);
+  const near = rects.filter((r) => {
+    const [a, b] = across(r);
+    return Math.min(b, mine[1]) - Math.max(a, mine[0]) > 0.3;
+  }).sort((a, b) => lo(a) - lo(b));
+  const crossOf = (r) => {
+    const [a, b] = across(r);
+    const from = Math.max(a, mine[0]);
+    const to = Math.min(b, mine[1]);
+    return (from + to) / 2;
+  };
+  const middle = (mine[0] + mine[1]) / 2;
+  const gaps = [];
+  for (let i = 0; i < near.length; i += 1) {
+    for (let j = i + 1; j < near.length; j += 1) {
+      const g = lo(near[j]) - hi(near[i]);
+      if (g > 0.3 && !near.some((r, k) => k !== i && k !== j && lo(r) >= hi(near[i]) && hi(r) <= lo(near[j]))) gaps.push({ g, a: near[i], b: near[j] });
+    }
+  }
+  let best = null;
+  const offer = (at, marks) => {
+    const gap = Math.abs(at - start);
+    if (gap <= limit && (best === null || gap < best.gap)) best = { gap, shift: at - start, marks };
+  };
+  near.forEach((a) => {
+    near.forEach((b) => {
+      if (lo(b) <= hi(a)) return;
+      const at = (hi(a) + lo(b) - size) / 2;
+      if (at <= hi(a) || at + size >= lo(b)) return;
+      offer(at, [{ from: hi(a), to: at, cross: middle }, { from: at + size, to: lo(b), cross: middle }]);
+    });
+    gaps.forEach(({ g, a: p, b: q }) => {
+      if (p === a || q === a) return;
+      const ref = { from: hi(p), to: lo(q), cross: (crossOf(p) + crossOf(q)) / 2 };
+      offer(hi(a) + g, [{ from: hi(a), to: hi(a) + g, cross: middle }, ref]);
+      offer(lo(a) - g - size, [{ from: lo(a) - g, to: lo(a), cross: middle }, ref]);
+    });
+  });
+  if (!best) return null;
+  best.marks = best.marks.map((mark) => ({ ...mark, axis, kind: 'gap' }));
+  return best;
 }
 
 function cvBadge(text) {
@@ -369,6 +427,7 @@ function cvTargets(index) {
   const my = (marginPt() / page.h) * 100;
   const xs = [{ at: 0, kind: 'edge' }, { at: 50, kind: 'centre' }, { at: 100, kind: 'edge' }, { at: mx, kind: 'margin' }, { at: 100 - mx, kind: 'margin' }];
   const ys = [{ at: 0, kind: 'edge' }, { at: 50, kind: 'centre' }, { at: 100, kind: 'edge' }, { at: my, kind: 'margin' }, { at: 100 - my, kind: 'margin' }];
+  const rects = [];
   CV.boxes.forEach((item, i) => {
     if (i === index) return;
     const bounds = cvBounds(i);
@@ -379,8 +438,9 @@ function cvTargets(index) {
     const hh = (bounds.height / rect.height) * 100;
     xs.push({ at: l, kind: 'box' }, { at: l + w / 2, kind: 'box' }, { at: l + w, kind: 'box' });
     ys.push({ at: t, kind: 'box' }, { at: t + hh / 2, kind: 'box' }, { at: t + hh, kind: 'box' });
+    if (w < 99 || hh < 99) rects.push({ l, t, w, h: hh });
   });
-  return { xs, ys };
+  return { xs, ys, rects };
 }
 
 function cvBest(edges, targets, limit) {
@@ -463,15 +523,25 @@ function cvDown(event, index) {
     }
     const guides = [];
     if (!lock || horizontal) {
-      const best = cvBest([x, x + width / 2, x + width], targets.xs, (6 / rect.width) * 100);
-      if (best) {
+      const limit = (6 / rect.width) * 100;
+      const best = cvBest([x, x + width / 2, x + width], targets.xs, limit);
+      const even = cvSpacing(targets.rects, x, y, width, height, limit, 'v');
+      if (even && (!best || even.gap < best.gap)) {
+        x += even.shift;
+        guides.push(...even.marks);
+      } else if (best) {
         x += best.shift;
         guides.push({ axis: 'v', at: best.at, kind: best.kind });
       }
     }
     if (!lock || !horizontal) {
-      const best = cvBest([y, y + height / 2, y + height], targets.ys, (6 / rect.height) * 100);
-      if (best) {
+      const limit = (6 / rect.height) * 100;
+      const best = cvBest([y, y + height / 2, y + height], targets.ys, limit);
+      const even = cvSpacing(targets.rects, x, y, width, height, limit, 'h');
+      if (even && (!best || even.gap < best.gap)) {
+        y += even.shift;
+        guides.push(...even.marks);
+      } else if (best) {
         y += best.shift;
         guides.push({ axis: 'h', at: best.at, kind: best.kind });
       }

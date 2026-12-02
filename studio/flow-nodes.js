@@ -172,6 +172,9 @@ function flowDrawView(view, node) {
       const keys = lines.filter((line) => /^\s*@[\w:-]+/.test(line));
       const titles = lines.filter((line) => /^\s*title\s*:/i.test(line)).map((line) => line.replace(/^\s*title\s*:\s*/i, ''));
       summary = `${keys.length ? `${keys.length} ${keys.length === 1 ? 'source' : 'sources'}${titles.length ? ` · ${titles.slice(0, 3).join(' · ')}${titles.length > 3 ? ' …' : ''}` : ''}` : 'No sources yet'}. Not printed: your reference list is made from these.`;
+    } else if (kind === 'overlay' || kind === 'design') {
+      const texts = lines.filter((line) => /^\s*box\s*:\s*text\b/i.test(line)).map((line) => line.split('|').slice(2).join('|').replace(/\\n/g, ' ').replace(/\[([^\]]*)\]\{[^}]*\}/g, '$1').replace(/[*_`]/g, '').trim()).filter(Boolean);
+      summary = texts.length ? texts.slice(0, 3).join(' · ') : '';
     } else summary = (lines.find((line) => line.trim() && line.trim() !== '---' && !/^\s*[\w-]+\s*:/.test(line)) || '').trim();
     view.append(h('span', { class: 'fb-info-icon', html: icon(flowKindIcon(kind), 20) }), h('span', { class: 'fb-info-text' }, h('b', { text: flowKindLabel(kind) }), h('span', { text: summary })));
     return;

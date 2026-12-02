@@ -22,13 +22,16 @@ const entries = [];
 html.replace(/<h([12])[^>]*\sid="([^"]+)"[^>]*>([\s\S]*?)<\/h\1>/g, (whole, level, id, inner) => {
   if (id === 'contents' || /class="[^"]*notoc/.test(whole.slice(0, whole.indexOf('>')))) return;
   inner = inner.replace(/<span class="pn"[^>]*><\/span>/g, '');
+  inner = inner.replace(/(?:<!--WC-SKIP-->)?<span class="hw">[\s\S]*?<\/span>(?:<!--\/WC-SKIP-->)?/g, '');
   const match = inner.match(/^<span class="num">([^<]*)<\/span>([\s\S]*)$/);
   const counted = whole.slice(0, whole.indexOf('>')).match(/\sdata-words="(\d+)"/);
+  const short = whole.slice(0, whole.indexOf('>')).match(/\sdata-toc="([^"]*)"/);
+  const own = short ? short[1].replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&') : null;
   entries.push({
     level,
     id,
     num: match ? match[1] : '',
-    title: (match ? match[2] : inner).trim(),
+    title: own !== null ? own : (match ? match[2] : inner).trim(),
     words: counted ? Number(counted[1]) : null,
   });
 });

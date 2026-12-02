@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 from contextlib import contextmanager
 from html import escape as html_escape
+from html import unescape as html_unescape
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 from urllib.request import url2pathname
@@ -584,6 +585,9 @@ class Writer:
         cursor = 0
         mode = self.cfg.get("contents-words", "").strip().lower()
         mode = {"yes": "sections", "on": "sections", "true": "sections"}.get(mode, mode)
+        after = self.cfg.get("heading-words", "").strip().lower()
+        after = {"yes": "sections", "on": "sections", "true": "sections"}.get(after, after)
+        self.after_words = {}
         for el in root.iter("h1", "h2"):
             if el.get("id") == "contents":
                 continue
@@ -601,13 +605,22 @@ class Writer:
             flags = set(classes(el))
             wanted = "words" in flags or ((mode == "all" or (mode == "sections" and level == 1)) and "nowords" not in flags)
             bare = re.sub(r"^\d+(?:\.\d+)*\s+", "", title) if text else title
+            suffix = ""
             for k in range(cursor, len(exact)):
                 if exact[k][0] == level and " ".join(str(exact[k][1]).split()).lower() == " ".join(bare.split()).lower():
                     cursor = k + 1
+                    live = len(exact[k]) < 4 or exact[k][3]
+                    if "showwords" in flags or (live and "hidewords" not in flags and (after == "all" or (after == "sections" and level == 1))):
+                        self.after_words[el.get("id")] = int(exact[k][2])
                     if wanted and (len(exact[k]) < 4 or exact[k][3] or "words" in flags):
                         count = int(exact[k][2])
-                        title = f"{title} ({count:,} {'word' if count == 1 else 'words'})"
+                        suffix = f" ({count:,} {'word' if count == 1 else 'words'})"
+                        title = f"{title}{suffix}"
                     break
+            short = el.get("data-toc")
+            if short:
+                own = " ".join(html_unescape(re.sub(r"<[^>]+>", "", short)).split())
+                title = (f"{text} {own}".strip() if text else own) + suffix
             if "notoc" not in flags:
                 expected.append((level, title, self.mark_in(el)))
         self.use_numbering = ok and self.cfg.get("heading-numbers", "yes").strip().lower() not in OFF
@@ -1331,6 +1344,9 @@ class Writer:
         paragraph = self.para(**options)
         fmt = self.fmt(**self.span_fmt(look, self.heading_look()[level]["size"]))
         self.inline(el, paragraph, fmt, numbers=not self.use_numbering)
+        count = getattr(self, "after_words", {}).get(el.get("id"))
+        if count is not None:
+            paragraph.append(make_run(f" - {count:,} {'word' if count == 1 else 'words'}", fmt))
         self.finish(paragraph)
         self.bookmark(paragraph, el.get("id"))
 

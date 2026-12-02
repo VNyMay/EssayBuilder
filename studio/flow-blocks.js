@@ -280,6 +280,10 @@ function flowHeadingItems(pos, node) {
   const byDefault = mode === 'all' || (['sections', 'yes', 'on', 'true'].includes(mode) && node.attrs.level === 1);
   const counted = has('words') || (byDefault && !has('nowords'));
   const listed = !has('notoc');
+  const after = String((S.settings || {})['heading-words'] || '').toLowerCase();
+  const afterByDefault = after === 'all' || (['sections', 'yes', 'on', 'true'].includes(after) && node.attrs.level === 1);
+  const shownAfter = has('showwords') || (afterByDefault && !has('hidewords'));
+  const shortName = ((tail.match(/\btoc="([^"]*)"/) || [])[1] || '').trim();
   const breaks = node.attrs.level === 1 && !/^(no|off|false)$/i.test(String((S.settings || {})['section-breaks'] || 'yes'));
   const ownPage = breaks ? !has('samepage') && !has('nobreak') : has('newpage') || has('pagebreak');
   const refresh = () => {
@@ -302,6 +306,40 @@ function flowHeadingItems(pos, node) {
         if (counted && byDefault) inner.push('nowords');
         if (!counted && !byDefault) inner.push('words');
         FLOW.editor.view.dispatch(FLOW.editor.state.tr.setNodeMarkup(pos, null, { ...node.attrs, tail: inner.length ? `{${inner.join(' ')}}` : '' }));
+      },
+    }] : []),
+    ...(node.attrs.level <= 2 ? [{
+      key: 'hwords',
+      label: 'Word count after the heading',
+      check: shownAfter,
+      keep: true,
+      refresh,
+      run: () => {
+        const inner = tail.replace(/^\{|\}$/g, '').split(/\s+/).filter((part) => part && part !== 'showwords' && part !== 'hidewords');
+        if (shownAfter && afterByDefault) inner.push('hidewords');
+        if (!shownAfter && !afterByDefault) inner.push('showwords');
+        FLOW.editor.view.dispatch(FLOW.editor.state.tr.setNodeMarkup(pos, null, { ...node.attrs, tail: inner.length ? `{${inner.join(' ')}}` : '' }));
+      },
+    }] : []),
+    ...(node.attrs.level <= 2 && listed ? [{
+      key: 'tocname',
+      label: shortName ? `Name in contents: ${shortName.length > 24 ? `${shortName.slice(0, 24)}…` : shortName}` : 'Name in contents…',
+      run: () => {
+        const dom = FLOW.editor.view.nodeDOM(pos);
+        flowInputPop(dom || flowCaretAnchor(), {
+          value: shortName || node.textContent.trim(),
+          placeholder: 'Text shown in the contents',
+          onDone: (text) => {
+            const now = FLOW.editor.state.doc.nodeAt(pos);
+            if (!now || now.type.name !== 'heading') return;
+            const clean = text.trim().replace(/"/g, '”');
+            const rest = (now.attrs.tail || '').replace(/^\{|\}$/g, '').replace(/\s*\btoc="[^"]*"/g, '').trim();
+            const keepIt = clean && clean !== now.textContent.trim();
+            const inner = [rest, keepIt ? `toc="${clean}"` : ''].filter(Boolean).join(' ');
+            FLOW.editor.view.dispatch(FLOW.editor.state.tr.setNodeMarkup(pos, null, { ...now.attrs, tail: inner ? `{${inner}}` : '' }));
+            FLOW.editor.commands.focus();
+          },
+        });
       },
     }] : []),
   ];
